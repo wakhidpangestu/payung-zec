@@ -4,8 +4,8 @@ import { deployment, SCAN, short } from "./deployment.ts";
 import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
 import { COVER, payout, premium, presets, spot, today } from "./price.ts";
 import { BackupError, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
-import { $, el, num, percent, render, say, segmented, usd } from "./ui.ts";
-import { account, detail, isNo, onWallet, payTestZec } from "./wallet.ts";
+import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./ui.ts";
+import { account, detail, isNo, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
 import { explain, openWallet, ready } from "./wallet-dialog.ts";
 import { quote, TAZ_FAUCETS, zcashTx, type Quote } from "./zec.ts";
@@ -221,7 +221,10 @@ export function startApp() {
     if (step === "pay" && !busy) draw();
   }
   const zecNeeded = () => (offer && typeof offer === "object" ? offer.zec : (cost() / spot).toFixed(5));
+  let lowTaz = false; // terakhir kali ditolak karena TAZ kurang
+  let helpOpen = false;
   async function payZec() {
+    lowTaz = false;
     told(say("Approve it in NoirWallet. Making the private payment can take a minute.", "Setujui di NoirWallet. Bikin pembayaran privatnya bisa sampai semenit."));
     try {
       zecTx = await payTestZec(zecNeeded());
@@ -229,6 +232,7 @@ export function startApp() {
       draw();
     } catch (e) {
       const what = e instanceof WalletError ? e.problem : "failed";
+      lowTaz = /insufficient|not enough|balance/i.test(detail(e).text);
       fail(e, /insufficient|not enough|balance/i.test(detail(e).text)
         ? say("Not enough spendable test ZEC. Get some from a faucet below, then wait until NoirWallet shows it as spendable.", "TAZ yang siap dipakai belum cukup. Ambil di keran di bawah, lalu tunggu sampai NoirWallet bilang bisa dipakai.")
         : what === "failed" && !/lock/i.test(detail(e).text)
@@ -428,10 +432,11 @@ export function startApp() {
         el("dl", { className: "facts small" },
           row(say("Ticket price", "Harga tiket"), usd(cost(), 2)),
           row(say("Real swap price now", "Harga tukar asli sekarang"), known ? `${num(Number(known.zec), 6)} ZEC` : offer === "none" ? say(`about ${num(cost() / spot, 5)} ZEC`, `sekitar ${num(cost() / spot, 5)} ZEC`) : "…"),
-          ...(known ? [row(say("Real swap time", "Lama tukar asli"), say(`about ${known.minutes} min`, `sekitar ${known.minutes} menit`))] : [])),
+          ...(known ? [row(say("Real swap time", "Lama tukar asli"), say(`about ${known.minutes} min`, `sekitar ${known.minutes} menit`))] : []),
+          ...(zcash?.test && zcash.balance ? [row(say("Your test ZEC", "ZEC mainan lu"), `${zcash.balance} TAZ`)] : [])),
         p((offer === "none" ? say("The swap service did not answer, so this is our own estimate. ", "Layanan tukarnya nggak menjawab, jadi ini perkiraan kami. ") : say("The price is live from NEAR Intents. ", "Harganya langsung dari NEAR Intents. ")) + say("That swap only takes real ZEC, so this test sends the same amount of test ZEC (TAZ) back to your own shielded address. Real ZEC is refused.", "Jalur itu cuma menerima ZEC asli, jadi tes ini ngirim TAZ (ZEC mainan) sejumlah itu balik ke alamat privat lu sendiri. ZEC asli ditolak."), "note"),
         actions(offer === "asking" ? button(say("Getting the price", "Ngambil harga"), () => {}) : button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec)),
-        el("details", { open: Boolean(problem) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
+        el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
           el("ol", { className: "how-to" },
             el("li", {}, say("In NoirWallet open the menu (☰), Settings, Developer Settings. Turn on Testnet Mode, press Enable & Restart, then unlock it.", "Di NoirWallet buka menu (☰), Settings, Developer Settings. Nyalakan Testnet Mode, tekan Enable & Restart, lalu buka kuncinya.")),
             el("li", {}, say("Copy your shielded address. It starts with utest1.", "Salin alamat privat lu. Depannya utest1.")),
@@ -687,9 +692,15 @@ export function startApp() {
     drawSaved();
     if (live) drawBoard();
   });
+  let drawnFor = "";
   onWallet(() => {
-    // Akun berganti mengubah saran privasi dan tulisan tombol, tapi isian jangan hilang.
-    if (!busy && (step === "pay" || step === "collect")) draw();
+    // Akun berganti mengubah saran privasi dan tulisan tombol. Saldo ZEC cuma tampil di langkah bayar.
+    const now = JSON.stringify([account?.address, account?.chainId, step === "pay" && withZec && zcash]);
+    if (now === drawnFor) return;
+    drawnFor = now;
+    if (busy || (step !== "pay" && step !== "collect")) return;
+    if (lowTaz && Number(zcash?.balance) >= Number(zecNeeded())) (lowTaz = false), (problem = "");
+    keepFocus(root, draw);
   });
   let first = true;
   return {

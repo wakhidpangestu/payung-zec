@@ -17,6 +17,13 @@ export function startOnchain() {
   let down = false;
   const cell = (k: string, v: string) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
 
+  const numbers = () => {
+    if (deployment)
+      $("numbers").replaceChildren(
+        cell(say("Batches opened", "Rombongan dibuka"), board ? num(board.total) : down ? "–" : "…"),
+        cell(say("Held by the contract", "Dipegang kontrak"), board ? usd(board.held, 0) : down ? "–" : "…"),
+        cell(say("Latest block", "Blok terakhir"), board ? num(board.block) : down ? "–" : "…"));
+  };
   const show = () => {
     const d = deployment;
     $("chain-lead").textContent = d && down
@@ -25,11 +32,7 @@ export function startOnchain() {
       ? say("These numbers come straight from BSC Testnet, not from our server. We don’t have one.", "Angka ini langsung dari BSC Testnet, bukan dari server kami. Kami nggak punya server.")
       : say("The contracts are ready for BSC Testnet. Their addresses appear here once they are installed.", "Kontraknya siap buat BSC Testnet. Alamatnya muncul di sini begitu dipasang.");
     $("numbers").hidden = !d;
-    if (d)
-      $("numbers").replaceChildren(
-        cell(say("Batches opened", "Rombongan dibuka"), board ? num(board.total) : down ? "–" : "…"),
-        cell(say("Held by the contract", "Dipegang kontrak"), board ? usd(board.held, 0) : down ? "–" : "…"),
-        cell(say("Latest block", "Blok terakhir"), board ? num(board.block) : down ? "–" : "…"));
+    numbers();
     $("contracts").replaceChildren(...ROLES.map(([name, en, id]) => {
       const at = d?.contracts[name];
       const v = d?.verified[name];
@@ -45,16 +48,26 @@ export function startOnchain() {
   render(show);
 
   if (!deployment) return;
-  const seen = new IntersectionObserver(async ([e]) => {
-    if (!e!.isIntersecting) return;
-    seen.disconnect();
-    try {
-      board = await (await import("./chain.ts")).getBoard(1);
-    } catch (error) {
-      console.warn(error);
-      down = true;
-    }
-    show();
-  }, { rootMargin: "300px" });
-  seen.observe($("onchain"));
+  // Dibaca ulang selama bagian ini kelihatan.
+  let timer = 0;
+  let near = false;
+  const read = async () => {
+    clearTimeout(timer);
+    if (!document.hidden)
+      try {
+        board = await (await import("./chain.ts")).getBoard(1);
+        if (down) (down = false), show();
+        else numbers();
+      } catch (error) {
+        console.warn(error);
+        if (!board) (down = true), show();
+      }
+    if (near) timer = window.setTimeout(read, 12_000);
+  };
+  new IntersectionObserver(([e]) => {
+    if (near === e!.isIntersecting) return;
+    near = e!.isIntersecting;
+    if (near) void read();
+    else clearTimeout(timer);
+  }, { rootMargin: "300px" }).observe($("onchain"));
 }

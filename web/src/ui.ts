@@ -147,3 +147,20 @@ export function fillRange(input: HTMLInputElement) {
   const min = Number(input.min);
   input.style.setProperty("--fill", String((Number(input.value) - min) / (Number(input.max) - min)));
 }
+
+/** Gambar ulang isi `root` tanpa membuang fokus atau posisi ketikan. */
+export function keepFocus(root: HTMLElement, redraw: () => void) {
+  const all = () => [...root.querySelectorAll<HTMLElement>("button, a, input, textarea, summary")];
+  const was = document.activeElement as HTMLElement | null;
+  const at = was && root.contains(was) ? all().indexOf(was) : -1;
+  const caret = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? was.selectionStart : null;
+  redraw();
+  // Pemilih bertombol baru terisi sesaat setelah digambar, jadi urutannya dihitung sesudah itu.
+  if (at >= 0)
+    queueMicrotask(() => {
+      const now = all()[at];
+      if (now?.tagName !== was!.tagName) return;
+      now.focus({ preventScroll: true });
+      if (caret !== null) (now as HTMLInputElement).setSelectionRange(caret, caret);
+    });
+}

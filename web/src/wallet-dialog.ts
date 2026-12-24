@@ -1,6 +1,6 @@
 // Dialog dompet: BNB Chain untuk jalan di testnet, Zcash untuk melihat dompet ZEC lu.
 import { deployment, SCAN, short } from "./deployment.ts";
-import { $, el, num, render, say, segmented } from "./ui.ts";
+import { $, el, keepFocus, num, render, say, segmented } from "./ui.ts";
 import * as wallets from "./wallet.ts";
 import { WalletError, type Found } from "./wallet.ts";
 
@@ -151,13 +151,21 @@ function bnbList(): HTMLElement[] {
   return out;
 }
 
+const redraw = () => dialog.open && view.at === "list" && keepFocus(body, draw);
+
+async function readGas() {
+  const at = wallets.account?.address;
+  if (!at || !deployment) return;
+  const value = await import("./chain.ts").then((c) => c.gasBalance(at)).catch(() => null);
+  // Kalau jaringannya diam, angka terakhir tetap tampil.
+  if (value === null || wallets.account?.address !== at || (gas?.address === at && gas.value === value)) return;
+  gas = { address: at, value };
+  redraw();
+}
+
 function connected(): HTMLElement[] {
   const a = wallets.account!;
-  if (gas?.address !== a.address && deployment)
-    import("./chain.ts").then((c) => c.gasBalance(a.address)).then((value) => {
-      gas = { address: a.address, value };
-      if (dialog.open && view.at === "list") draw();
-    }, () => undefined);
+  if (gas?.address !== a.address) void readGas();
   const known = gas?.address === a.address ? gas.value : null;
   const copy = button(say("Copy address", "Salin alamat"), () => {
     navigator.clipboard.writeText(a.address).then(() => (copy.textContent = say("Copied", "Tersalin")), () => (copy.textContent = say("Copying was blocked", "Salin diblokir")));
@@ -183,6 +191,16 @@ function connected(): HTMLElement[] {
   ];
 }
 
+/** Penjelasan pendek kalau saldonya belum bisa dipercaya. */
+function zcashNote(z: wallets.ZcashAccount): HTMLElement[] {
+  if (z.state === "silent")
+    return [el("p", {}, say("NoirWallet stopped answering this page. That happens after it restarts. Reload the page.", "NoirWallet berhenti menjawab halaman ini. Biasanya habis dia mulai ulang. Muat ulang halamannya.")),
+      button(say("Reload the page", "Muat ulang halaman"), () => location.reload())];
+  if (z.state === "locked") return [el("p", {}, say("Unlock NoirWallet and the balance comes back by itself.", "Buka kunci NoirWallet, nanti saldonya muncul lagi sendiri."))];
+  if (z.state === "waiting" || !Number(z.balance)) return [el("p", {}, say("NoirWallet can show 0 while it is still syncing. This number updates by itself.", "Selama masih sinkron, NoirWallet bisa bilang 0. Angka ini berubah sendiri."))];
+  return [];
+}
+
 function zcashList(): HTMLElement[] {
   const z = wallets.zcash;
   if (z)
@@ -190,7 +208,8 @@ function zcashList(): HTMLElement[] {
       el("div", { className: "who" }, pic(logo("noir.webp"), "big"), el("div", {}, el("b", {}, short(z.address)), el("small", {}, "NoirWallet"))),
       el("dl", { className: "facts small" },
         el("div", {}, el("dt", {}, say("Address type", "Jenis alamat")), el("dd", {}, z.shielded ? say("Shielded", "Privat") : say("Transparent", "Transparan"))),
-        el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ${z.test ? "TAZ" : "ZEC"}` : say("Not synced yet", "Belum sinkron")))),
+        el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ${z.test ? "TAZ" : "ZEC"}` : z.state === "locked" ? say("Locked", "Terkunci") : z.state === "silent" ? say("No answer", "Nggak menjawab") : say("Not synced yet", "Belum sinkron")))),
+      ...zcashNote(z),
       el("p", {}, z.test
         ? say("Only shown to you, on this page. You can try the ZEC payment with test ZEC when you buy a ticket.", "Cuma kelihatan sama lu, di halaman ini. Pas beli tiket, lu bisa coba bayar pakai ZEC mainan.")
         : say("Only shown to you, on this page. This wallet is on Mainnet. To try the payment without real money, turn on Testnet Mode in its Developer Settings.", "Cuma kelihatan sama lu, di halaman ini. Dompet ini lagi di Mainnet. Buat nyoba bayar tanpa uang asli, nyalakan Testnet Mode di Developer Settings-nya.")),
@@ -224,7 +243,7 @@ const close = el("button", { type: "button", className: "round glass close", onc
 const body = el("div", { className: "wallet-body" });
 
 export function draw() {
-  title.textContent = view.at === "list" && tab === 0 && wallets.account ? say("Your wallet", "Dompet lu") : say("Connect a wallet", "Sambungkan dompet");
+  title.textContent = view.at === "list" && (tab ? wallets.zcash : wallets.account) ? say("Your wallet", "Dompet lu") : say("Connect a wallet", "Sambungkan dompet");
   close.ariaLabel = say("Close", "Tutup");
   seg.ariaLabel = say("Network", "Jaringan");
   seg.hidden = view.at !== "list";
@@ -270,6 +289,9 @@ export function startWalletUi() {
   render(() => dialog.open && draw());
   wallets.onWallet(() => {
     chip();
-    if (dialog.open && view.at === "list") draw();
+    redraw();
   });
+  const fresh = () => dialog.open && !document.hidden && view.at === "list" && tab === 0 && void readGas();
+  setInterval(fresh, 8000);
+  addEventListener("focus", fresh);
 }
