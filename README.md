@@ -18,7 +18,7 @@ Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: i
 
 | Folder | Contents |
 |---|---|
-| `contracts/` | Solidity contracts, 77 Foundry tests, deploy script |
+| `contracts/` | Solidity contracts, 80 Foundry tests, deploy script |
 | `web/` | Web app in English and Indonesian |
 | `docs/ARCHITECTURE.md` | How the parts fit together |
 | `docs/SECURITY.md` | Our review, what we fixed, what can still go wrong |

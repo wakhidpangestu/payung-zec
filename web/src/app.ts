@@ -18,7 +18,7 @@ const STORE = "payung-testnet-tickets";
 /** Tiket testnet yang diingat browser ini. Uangnya mainan, jadi boleh. Di jaringan utama cuma file yang menyimpan. */
 interface Saved {
   pool: string;
-  batch: number;
+  batch: number; // 0: alamat ZEC-nya sudah tampil, tiketnya belum jadi
   keys: string[];
   left: string[]; // belum diambil
   buyer?: string;
@@ -35,7 +35,10 @@ function load(): Saved[] {
 }
 function keep(list: Saved[]) {
   try {
-    localStorage.setItem(STORE, JSON.stringify(list.slice(0, 20)));
+    // Yang boleh terlupa duluan: tiket yang sudah habis diambil, lalu pesanan yang belum dibayar.
+    const worth = (s: Saved) => (s.left.length ? (s.batch ? 0 : 1) : 2);
+    const kept = new Set([...list].sort((a, b) => worth(a) - worth(b)).slice(0, 100));
+    localStorage.setItem(STORE, JSON.stringify(list.filter((s) => kept.has(s))));
   } catch {
     // Penyimpanan diblokir: file cadangan tetap jadi satu-satunya simpanan.
   }
@@ -217,16 +220,13 @@ export function startApp() {
           ? say("That is a practice ticket. Switch to Practice at the top.", "Itu tiket latihan. Pindah ke Latihan di atas.")
           : say("That is a testnet ticket. Switch to BSC Testnet at the top.", "Itu tiket testnet. Pindah ke BSC Testnet di atas."));
       told(say("Looking for your batch", "Nyari rombongan lu"));
-      const batch = await driver.find(commitments);
+      const batch = await driver.find(commitments, file.tickets);
       if (!batch && !relay().zec) return fail("belum dibeli", say("These tickets were never paid for.", "Tiket ini belum pernah dibayar."));
       keys = file.tickets;
       mine = commitments;
       if (!batch) {
         // Bisa jadi ZEC-nya sudah dikirim tapi tiketnya belum sempat dibuat.
-        ticket = deposit = null;
-        zecTx = "";
-        withZec = true;
-        return go("pay");
+        return awaitZec();
       }
       const left = await driver.unused(batch, file.tickets);
       remember({ batch, left });
@@ -246,6 +246,14 @@ export function startApp() {
     saved = [ticket, ...saved.filter((s) => s.keys[0] !== keys[0])];
     keep(saved);
     drawSaved();
+  }
+  /** Buka lagi langkah bayar ZEC untuk tiket yang sudah punya alamat setor. */
+  function awaitZec() {
+    ticket = deposit = null;
+    zecTx = "";
+    withZec = true;
+    pack = Math.max(0, PACKS.indexOf(keys.length));
+    go("pay");
   }
   function resume() {
     status = null;
@@ -269,6 +277,7 @@ export function startApp() {
 
   /** Minta alamat setor pesanan ini langsung ke kontrak, bukan ke server. */
   async function askDeposit() {
+    if (deposit && typeof deposit === "object") return void watchZec();
     if (deposit) return;
     deposit = "asking";
     const asked = mine;
@@ -277,7 +286,10 @@ export function startApp() {
     if (mine !== asked) return;
     deposit = got;
     if (step === "pay" && !busy) keepFocus(root, draw);
-    if (got !== "none") void watchZec();
+    if (got === "none") return;
+    // Dicatat sebelum dibayar, supaya kodenya masih ada kalau halamannya tertutup setelah ZEC dikirim.
+    if (step === "pay" && withZec && !ticket) remember({ batch: 0, left: keys });
+    void watchZec();
   }
   let lowTaz = false; // terakhir kali ditolak karena TAZ kurang
   let helpOpen = false;
@@ -301,35 +313,48 @@ export function startApp() {
   }
 
   /** Tanya server apakah ZEC-nya sudah masuk blok. Begitu masuk, servernya langsung membuat tiketnya. */
-  let watching = 0;
+  let watched: string[] | null = null; // pesanan yang sedang dipantau, supaya tidak dobel
   let seen = ""; // kabar terakhir, ditulis di layar bayar
   async function watchZec() {
-    clearTimeout(watching);
     const asked = mine;
+    if (watched === asked) return;
+    watched = asked;
     const still = () => live && step === "pay" && withZec && mine === asked;
-    if (!still()) return;
+    while (still()) {
+      if (await lookForZec(asked, still)) break;
+      await new Promise((r) => setTimeout(r, document.hidden ? 20_000 : 8000));
+    }
+    if (watched === asked) watched = null;
+  }
+  /** Satu kali tanya. Benar kalau tiketnya sudah jadi. */
+  async function lookForZec(asked: string[], still: () => boolean): Promise<boolean> {
     try {
       const r = await ask<TicketState>("ticket", { commitments: asked });
-      if (!still()) return;
+      if (!still()) return false;
       if (r.state === "ticket") {
-        const batch = await driver.find(asked);
-        if (!still()) return;
+        const batch = r.batch ?? (await driver.find(asked, keys));
+        if (!still()) return false;
         if (batch) {
           remember({ batch, left: keys, tx: r.tx, zec: r.zcashTx || zecTx || undefined });
           resume();
-          return void board();
+          void board();
+          return true;
         }
       }
-      note(r.state === "short"
+      // Sudah dibayar, jadi tombol bayarnya tidak ditawarkan lagi.
+      if (r.state === "confirming" && !zecTx) (zecTx = r.zcashTx), !busy && keepFocus(root, draw);
+      note(r.state === "confirming"
+        ? say(`Payment seen. Zcash has confirmed it ${r.confirmations} of ${r.needed} times. About ${Math.ceil((r.needed - r.confirmations) * 1.25)} more minutes.`, `Pembayarannya kelihatan. Baru ${r.confirmations} dari ${r.needed} konfirmasi Zcash. Sekitar ${Math.ceil((r.needed - r.confirmations) * 1.25)} menit lagi.`)
+        : r.state === "short"
         ? say(`${zatsToZec(BigInt(r.zats))} TAZ arrived, which is less than the price. Send the full amount in one payment.`, `Yang masuk ${zatsToZec(BigInt(r.zats))} TAZ, kurang dari harganya. Kirim jumlah penuhnya dalam satu pembayaran.`)
         : "");
     } catch (e) {
       console.warn(e);
-      if (!still()) return;
+      if (!still()) return false;
       note(/SoldOut/.test(String(e)) ? say("The payment is in, but this batch is full. Your ticket goes into the next one within a minute.", "Pembayarannya sudah masuk, tapi rombongan ini penuh. Tiket lu masuk ke yang berikutnya, kurang dari semenit.")
         : say("The network check did not answer. Trying again by itself.", "Pengecekan jaringannya nggak menjawab. Dicoba lagi sendiri."));
     }
-    watching = window.setTimeout(watchZec, document.hidden ? 20_000 : 8000);
+    return false;
   }
   function note(text: string) {
     if (seen === text) return;
@@ -337,7 +362,7 @@ export function startApp() {
     const line = document.getElementById("zec-state");
     if (line) line.textContent = zecState();
   }
-  const zecState = () => seen || (zecTx ? say("Sent. Waiting for a Zcash block, usually about a minute.", "Terkirim. Nunggu masuk blok Zcash, biasanya sekitar semenit.") : say("Waiting for your payment. This page notices by itself.", "Nunggu pembayaran lu. Halaman ini tahu sendiri kalau sudah masuk."));
+  const zecState = () => seen || (zecTx ? say("Sent. Zcash needs a few minutes to confirm it.", "Terkirim. Zcash butuh beberapa menit buat konfirmasi.") : say("Waiting for your payment. This page notices by itself.", "Nunggu pembayaran lu. Halaman ini tahu sendiri kalau sudah masuk."));
 
   async function finish() {
     try {
@@ -789,10 +814,12 @@ export function startApp() {
         } catch {
           mine = [];
         }
-        resume();
+        if (!s.batch && !mine.length) return fail("kode", say("These ticket codes could not be read.", "Kode tiketnya gagal dibaca."));
+        if (s.batch) resume();
+        else awaitZec();
         root.scrollIntoView({ block: "center", behavior: "smooth" });
-      } }, el("span", {}, el("b", {}, say(`Batch ${s.batch}`, `Rombongan ${s.batch}`)),
-        el("small", {}, say(`${s.left.length} not collected`, `${s.left.length} belum diambil`))))));
+      } }, el("span", {}, el("b", {}, s.batch ? say(`Batch ${s.batch}`, `Rombongan ${s.batch}`) : say("ZEC order", "Pesanan ZEC")),
+        el("small", {}, s.batch ? say(`${s.left.length} not collected`, `${s.left.length} belum diambil`) : say("No ticket yet", "Belum jadi tiket"))))));
   }
 
   /** Jam berjalan di sela pembacaan jaringan. */

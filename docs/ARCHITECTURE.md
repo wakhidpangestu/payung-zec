@@ -28,12 +28,12 @@ The web app is a set of static files that talks to the wallet and to a public BN
 1. The browser builds an order from the ticket codes. Everything else in the order is fixed, so the ticket file is enough to rebuild it.
 2. `ZecDesk.depositHash(order)` gives the script hash of a Zcash address made for that order only. The script is `<order hash> OP_DROP <server key> OP_CHECKSIG`. The browser asks the contract for it, not the server.
 3. The user pays that address from a shielded balance, with NoirWallet or any Zcash testnet wallet.
-4. The server finds the payment in a block through a public Zcash node and signs the order, the Zcash transaction and the amount.
+4. The server finds the payment through a public Zcash node, waits until it is three blocks deep, then signs the order, the Zcash transaction and the amount.
 5. `buyWithZec` checks the signature and the price, creates the tickets and logs `PaidWithZec` with the Zcash transaction id.
 
 To check it yourself, call `depositHash` with the order from the transaction, encode it as a testnet P2SH address, and look at the Zcash transaction named in the event. The money must have gone to that address.
 
-**What you trust.** The contract cannot read Zcash. A dishonest server could confirm a payment that never happened, or refuse to confirm a real one, and it holds the test ZEC that was paid. It cannot take, change or block tickets that already exist.
+**What you trust.** The contract cannot read Zcash. A dishonest server, or a dishonest Zcash node that the server reads, could confirm a payment that never happened, or refuse to confirm a real one, and it holds the test ZEC that was paid. It cannot take, change or block tickets that already exist.
 
 **What stays private.** The deposit address, the amount and the tickets it paid for are public. The sender is not, if the ZEC came from a shielded balance. The payout is separated from the ticket by the proof, as always.
 

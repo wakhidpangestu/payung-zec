@@ -1,5 +1,6 @@
 // Data tiket: file cadangan, pesan klaim, dan jembatan ke worker.
 import { keccak_256 } from "@noble/hashes/sha3";
+import type { Phase } from "./chain.ts";
 import type { Jobs } from "./ticket-worker.ts";
 
 export type Network = "practice" | "bsc-testnet";
@@ -86,6 +87,13 @@ export const claimMessage = (to: string, relayer = 0n, fee = 0n) => hash(word(Bi
 export function claimScope(chain: bigint, pool: string, batch: bigint): bigint {
   const name = Array.from(new TextEncoder().encode("PAYUNG_CLAIM"), (b) => b.toString(16)).join("");
   return hash(word(128n) + word(chain) + word(BigInt(pool)) + word(batch) + word(12n) + name.padEnd(64, "0")) >> 8n;
+}
+
+/** Dari beberapa rombongan berisi tiket yang sama: yang bisa dicairkan, lalu yang masih berjalan, lalu yang terlama. */
+export function pickBatch(all: { id: number; phase: Phase; payout: number; left: number }[]): number | null {
+  const pays = all.filter((b) => (b.phase === "settled" || b.phase === "refunded") && b.payout > 0 && b.left > 0);
+  const running = all.filter((b) => b.phase === "sale" || b.phase === "term" || b.phase === "ready");
+  return (pays.sort((a, b) => b.payout - a.payout)[0] ?? running[0] ?? all[0])?.id ?? null;
 }
 
 export const randomAddress = () =>

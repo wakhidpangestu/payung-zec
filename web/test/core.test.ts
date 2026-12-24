@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { AbiCoder, keccak256 } from "ethers";
 import { payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
-import { depositAddress as serverAddress, readPayments } from "../api/relay.ts";
-import { BackupError, claimMessage, claimScope, readBackup, writeBackup } from "../src/ticket.ts";
+import { choosePayment, depositAddress as serverAddress, readHeight, readPayments } from "../api/relay.ts";
+import { BackupError, claimMessage, claimScope, pickBatch, readBackup, writeBackup } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
 const abi = AbiCoder.defaultAbiCoder();
@@ -90,4 +90,29 @@ test("jawaban asli Zcash Testnet terbaca, dan yang rusak atau milik alamat lain 
   assert.throws(() => readPayments(new Uint8Array(), address));
   const refused = new TextEncoder().encode("grpc-status: 2\r\n");
   assert.throws(() => readPayments(Uint8Array.from([128, 0, 0, 0, refused.length, ...refused]), address));
+});
+
+test("pembayaran ZEC baru dipakai setelah tiga konfirmasi, dan cicilan tidak dijumlahkan", () => {
+  const pay = (zats: bigint, height: number) => ({ txid: "0x01" as const, zats, height });
+  assert.equal(choosePayment([], 100, 10n).state, "waiting");
+  assert.equal(choosePayment([pay(6n, 90), pay(5n, 90)], 100, 10n).state, "short");
+  assert.equal(choosePayment([pay(10n, 100)], 100, 10n).state, "confirming");
+  assert.equal(choosePayment([pay(10n, 99)], 100, 10n).state, "confirming");
+  assert.equal(choosePayment([pay(10n, 98)], 100, 10n).state, "paid");
+  // Tinggi blok yang tidak masuk akal tidak pernah dianggap terkonfirmasi.
+  assert.equal(choosePayment([pay(10n, 0)], 100, 10n).state, "confirming");
+  assert.equal(choosePayment([pay(10n, 105)], 100, 10n).state, "confirming");
+  const both = choosePayment([pay(50n, 100), pay(10n, 90)], 100, 10n);
+  assert.deepEqual([both.state, both.state === "paid" && both.payment.zats], ["paid", 10n]);
+  assert.equal(readHeight(Uint8Array.from([0, 0, 0, 0, 4, 8, 172, 185, 6, 128, 0, 0, 0, 14, ...new TextEncoder().encode("grpc-status: 0")])), 105_644);
+  assert.throws(() => readHeight(Uint8Array.from([0, 0, 0, 0, 4, 8, 172, 185, 6])));
+});
+
+test("kode tiket yang disalin ke rombongan lain tidak menyembunyikan tiket aslinya", () => {
+  const b = (id: number, phase: "sale" | "term" | "settled", payout: number, left: number) => ({ id, phase, payout, left });
+  assert.equal(pickBatch([b(1, "settled", 9, 5), b(2, "settled", 0, 5)]), 1);
+  assert.equal(pickBatch([b(1, "settled", 9, 5), b(2, "sale", 0, 5)]), 1);
+  assert.equal(pickBatch([b(1, "settled", 0, 5), b(2, "term", 0, 5)]), 2);
+  assert.equal(pickBatch([b(1, "settled", 9, 0), b(2, "settled", 4, 5)]), 2);
+  assert.equal(pickBatch([]), null);
 });

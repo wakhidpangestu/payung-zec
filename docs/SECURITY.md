@@ -1,6 +1,6 @@
 # Security review
 
-Date: 24 December 2026. Scope: everything in `contracts/src` (six files, 620 lines).
+Date: 24 December 2026, extended on 25 December to cover ZEC payments. Scope: everything in `contracts/src` (seven files, 697 lines), the server in `web/api/relay.ts`, and the parts of the web app that handle tickets and payments. The zero-knowledge circuit is Semaphore's own, unchanged, and was not reviewed here.
 
 This is the team's own review. **No outside firm has audited these contracts.** No review can promise that code is free of bugs, and this one does not. Do not use the contracts with other people's money before an independent audit.
 
@@ -8,13 +8,14 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 
 | Check | Result |
 |---|---|
-| Line-by-line reading of all six files, then an attack written for each part | 1 vulnerability and 2 design weaknesses found, all fixed |
-| Foundry tests | 77 of 77 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
+| Line-by-line reading, then an attack written for each part | Contracts: 1 vulnerability and 2 design weaknesses. Server and web app: 5 problems. All fixed, see below |
+| Foundry tests | 80 of 80 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
 | Real zero-knowledge proofs in the claim tests | Generated with the official Semaphore 4.13 files, not mocked |
 | Slither 0.11 | No new problem. The warnings are explained below |
-| Mutation test: break one line, see if a test fails | 229 of 237 broken versions caught. The other 8 behave the same as the original |
+| Mutation test: break one line, see if a test fails | 252 of 261 broken versions caught. The other 9 behave the same as the original |
+| Browser tests on a local chain with a simulated Zcash node | Payment with test ZEC through to payout, reopening a file, closing the page after paying, and 10 screen size and language combinations |
 | Full round on BSC Testnet | Two purchases, one settlement, two payouts to new addresses, second use of a ticket refused |
-| Source code match | Sourcify: exact match for 6 of 6. BscScan: 4 of 6, see [Deployment](#deployment) |
+| Source code match | Sourcify: exact match for 6 of 6, see [Deployment](#deployment). Not yet submitted to BscScan |
 
 ## Found and fixed
 
@@ -36,6 +37,36 @@ The browser needs all ticket codes of a batch to build a proof. They were only i
 
 Fix: the pool stores the codes and returns them through `getCommitments`.
 
+### 4. A copied ticket code could hide the real ticket (medium, web app)
+
+Public ticket codes are visible on-chain. On testnet anyone can buy for free, so anyone could put someone else's codes into a later batch. The app opened the newest batch that held a code, so a ticket file could lead to the copy and not to the real ticket. The ticket stayed valid in the contract and only its owner could collect it.
+
+Fix: the app looks at every batch that holds the tickets and opens the one that pays.
+
+### 5. Payments counted after one block (low, server)
+
+A Zcash block can still be replaced shortly after it appears. The server made tickets as soon as a payment was in any block.
+
+Fix: the payment must be three blocks deep.
+
+### 6. Closing the page after paying could lose the tickets (medium, web app)
+
+The app remembered tickets only once they existed. Someone who skipped the file, paid with test ZEC and closed the page lost the codes. Switching to test dollars and back also stopped the page from noticing a payment.
+
+Fix: the order is kept in the browser from the moment its address is shown, and the page keeps watching.
+
+### 7. Two server transactions at once could fail (low, server)
+
+Transactions sent at the same time could take the same sequence number. In a local test with six payments at once, four failed on the first try. Nothing was lost, because the page asks again.
+
+Fix: the server sends one at a time and tries again if the number is taken.
+
+### 8. Too little gas when a batch changes (low, server and web app)
+
+Opening a batch costs more gas than joining one. If the sale ended between the estimate and the transaction, it could run out of gas.
+
+Fix: a reserve on top of the estimate.
+
 ## Attacks that fail
 
 Each has a test in `contracts/test`.
@@ -44,6 +75,7 @@ Each has a test in `contracts/test`.
 - Change the recipient, the relayer or the fee of a proof seen in the mempool.
 - Burn someone's proof first through Semaphore's public `validateProof`. The pool uses `verifyProof` and its own record.
 - Use a proof from one batch in another.
+- Use a confirmed ZEC payment for another order, a second time, on another contract or on another chain.
 - Call back into the pool from the token or the price contract. All functions that move money share one lock, tested by a contract that tries ten of them while it receives its change.
 - Owner: withdraw locked money, change an open batch, set a price, stop payouts or refunds.
 - Buy at the old price after ZEC has already moved more than 10% during the sale. The whole batch is refunded.
@@ -57,12 +89,15 @@ Slither reports two high warnings (`reentrancy-eth`) in `start` and `settle`, be
 
 A script made 237 versions of `PayungPool`, `PythMedian` and `PayBox` that compile, each with one comparison, sum, check or lock changed or removed. The first run missed 28. That showed gaps in the tests, not in the contracts, and led to seven new tests: calling back into the pool during `start` and `settle`, expiring batches at the wrong time, and broken price data.
 
-Eight versions still pass every test, because the change makes no difference:
+On 25 December another 24 versions of `ZecDesk` and `TestnetDesk` were made by hand. The first run showed that no test tied a payment confirmation to one contract and one chain. That test was added.
+
+Nine versions still pass every test, because the change makes no difference:
 
 - `PayungPool` lines 204 and 337: the state check is a second barrier. The deadline right after it already refuses the call.
 - `PayungPool` lines 271, 320 and 322, `PythMedian` line 48: `>` and `>=` give the same number when both sides are equal.
 - `PythMedian` line 54: sends back zero BNB instead of nothing.
 - `PythMedian` line 62: a price of zero is refused two lines later.
+- `TestnetDesk` line 47: a batch that is not selling is always past its sale time too.
 
 ## What can still go wrong
 
@@ -71,6 +106,8 @@ Eight versions still pass every test, because the change makes no difference:
 - **Small batches.** The contract hides which purchase a payout belongs to. With three buyers, a guess is right one time in three.
 - **The account that pays gas is public.** On testnet the server sends payouts by default, so the buyer's wallet does not appear. If the server is off, or the user picks their own wallet, that wallet is visible.
 - **The server is trusted for ZEC payments.** Its key confirms payments to `ZecDesk`. A leaked key could make test tickets without a payment and spend the server's test BNB. It cannot touch existing tickets, payouts or the pool's rules. The key lives in the hosting provider's settings, never in this repository.
+- **One Zcash node.** The server reads payments from one public node. If that node lies, it could cause test tickets without a payment. If it is down, ZEC payments wait.
+- **Full batches.** On testnet anyone can fill a batch of 32 tickets for free. A ZEC payment then waits for the next batch.
 - **The server sees internet addresses.** It could link a ZEC payment and a payout that come from the same connection. It keeps no records, but nobody can check that from outside.
 - **The server can be drained.** Payouts are free to request, so someone could use up its test BNB with valid tickets. It then switches off and wallets take over. A mainnet version should charge the fee that the contract already supports.
 - **Copied ticket codes.** Someone can buy tickets using codes copied from another pending purchase. The victim's purchase then fails in that batch and the money can be refunded. The attacker has paid for tickets only the victim can collect.
@@ -79,7 +116,7 @@ Eight versions still pass every test, because the change makes no difference:
 - **Testnet differs.** Money and prices are pretend, a round takes three minutes, and whoever finishes a batch chooses the end price. The pool refuses such a schedule on BNB Chain mainnet, and the pretend price contract refuses to be deployed there.
 - **Not tested.** A payment from a real ZEC wallet, ZEC prices from Pyth on mainnet, and a real batch lasting seven days.
 
-`npm audit` lists 13 known problems in development tools and libraries used by the tests and the web build. None is in the Solidity code that was deployed.
+`npm audit` lists 14 known problems in the libraries of the web app and the tests. Most are in tools that Semaphore pulls in. One is in `ws`, a WebSocket library that `viem` and `ethers` depend on. The app does not use WebSockets and `ws` is not in the built site. None is in the Solidity code that was deployed.
 
 ## Deployment
 

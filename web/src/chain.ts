@@ -1,7 +1,7 @@
 // Semua percakapan dengan kontrak di BSC Testnet. Dimuat hanya kalau dibutuhkan karena viem cukup besar.
 import {
-  createPublicClient, createWalletClient, custom, fallback, http, parseAbi, zeroAddress, encodeFunctionData,
-  type EIP1193Provider,
+  createPublicClient, createWalletClient, custom, fallback, http, parseAbi, parseEventLogs, zeroAddress, encodeFunctionData,
+  type EIP1193Provider, type TransactionReceipt,
 } from "viem";
 import { bscTestnet } from "viem/chains";
 import { deployment, type Address } from "./deployment.ts";
@@ -10,6 +10,7 @@ const ABI = parseAbi([
   "struct Order { uint256[] commitments; uint256 maxPremium; uint64 expiresAt; address refundKey; }",
   "struct Batch { uint8 state; uint64 openedAt; uint64 saleEndsAt; uint64 claimEndsAt; uint32 maxTickets; uint32 tickets; uint32 claimed; uint256 groupId; uint256 premium; uint256 startPrice; uint256 endPrice; uint256 payout; }",
   "struct SemaphoreProof { uint256 merkleTreeDepth; uint256 merkleTreeRoot; uint256 nullifier; uint256 message; uint256 scope; uint256[8] points; }",
+  "event TicketsSold(uint256 indexed id, uint256 count)",
   "function buy(Order order) returns (uint256 id)",
   "function depositHash(Order order) view returns (bytes20)",
   "function zecPrice(uint256 tickets) view returns (uint64)",
@@ -116,16 +117,19 @@ export async function getBoard(count = 6): Promise<Board> {
   return { batches: raw.map((b, i) => shape(ids[i]!, b)), total: Number(total), locked: Number(locked) / 1e18, held: Number(held) / 1e18, block: Number(block) };
 }
 
-/** Cari rombongan yang memuat kode publik ini, dari yang terbaru. */
-export async function findBatch(commitment: string): Promise<number | null> {
+/**
+ * Semua rombongan yang memuat seluruh kode publik ini, dari yang terlama. Bisa lebih dari satu:
+ * kode publik terlihat semua orang, jadi orang lain bisa menyalinnya ke rombongan lain.
+ */
+export async function findBatches(commitments: string[]): Promise<number[]> {
   const total = Number(await client.readContract({ ...pool, functionName: "batchCount" }));
-  for (let top = total; top > Math.max(0, total - 300); top -= 10) {
-    const ids = Array.from({ length: Math.min(10, top) }, (_, i) => top - i);
+  const found: number[] = [];
+  for (let top = total; top > Math.max(0, total - 3000); top -= 50) {
+    const ids = Array.from({ length: Math.min(50, top) }, (_, i) => top - i);
     const lists = await Promise.all(ids.map(getMembers));
-    const at = lists.findIndex((l) => l.includes(commitment));
-    if (at >= 0) return ids[at]!;
+    lists.forEach((l, i) => commitments.every((c) => l.includes(c)) && found.push(ids[i]!));
   }
-  return null;
+  return found.sort((a, b) => a - b);
 }
 
 export const isUsed = (id: number, nullifier: string) =>
@@ -142,7 +146,7 @@ export interface Signer {
 }
 type Told = (stage: "sign" | "mine", hash?: Address) => void;
 
-async function send(signer: Signer, call: Record<string, unknown>, told: Told): Promise<Address> {
+async function send(signer: Signer, call: Record<string, unknown>, told: Told): Promise<TransactionReceipt> {
   // Kalau dompet menolak dengan kode umum, viem mencoba wallet_sendTransaction dan
   // melaporkan "metode tidak didukung". Alasan asli dari dompetnya yang harus sampai ke pengguna.
   let refused: unknown;
@@ -164,7 +168,7 @@ async function send(signer: Signer, call: Record<string, unknown>, told: Told): 
   told("mine", hash);
   const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (receipt.status !== "success") throw new Error("reverted");
-  return hash;
+  return receipt;
 }
 
 export async function buy(signer: Signer, commitments: string[], told: Told) {
@@ -174,10 +178,13 @@ export async function buy(signer: Signer, commitments: string[], told: Told) {
     expiresAt: BigInt(Math.floor(chainNow()) + 3600),
     refundKey: signer.address,
   };
-  const tx = await send(signer, { ...desk, functionName: "buy", args: [order] }, told);
-  const batch = await findBatch(commitments[0]!);
-  if (!batch) throw new Error("rombongan tidak ketemu");
-  return { tx, batch };
+  const call = { ...desk, functionName: "buy", args: [order] } as const;
+  // Rombongan bisa berganti selagi dompet menunggu persetujuan, dan membuka yang baru butuh gas lebih banyak.
+  const gas = (await client.estimateContractGas({ ...call, account: signer.address })) * 5n / 4n + 200_000n;
+  const receipt = await send(signer, { ...call, gas }, told);
+  const [sold] = parseEventLogs({ abi: ABI, eventName: "TicketsSold", logs: receipt.logs });
+  if (!sold) throw new Error("rombongan tidak ketemu");
+  return { tx: receipt.transactionHash, batch: Number(sold.args.id) };
 }
 
 /** Isi pesanan ZEC hanya bergantung pada tiketnya, jadi bisa disusun ulang dari file tiket. Sama dengan api/relay.ts. */
@@ -197,8 +204,8 @@ export async function zecDeposit(commitments: string[]): Promise<{ hash: string;
 }
 
 /** `ratio` adalah harga akhir dibagi harga awal. Di testnet siapa pun boleh memilihnya. */
-export const finish = (signer: Signer, id: number, ratio: number, told: Told) =>
-  send(signer, { ...desk, functionName: "finish", args: [BigInt(id), (START_PRICE * BigInt(Math.round(ratio * 1e6))) / 1_000_000n] }, told);
+export const finish = async (signer: Signer, id: number, ratio: number, told: Told) =>
+  void await send(signer, { ...desk, functionName: "finish", args: [BigInt(id), (START_PRICE * BigInt(Math.round(ratio * 1e6))) / 1_000_000n] }, told);
 
 export interface Proof {
   depth: number;
@@ -208,12 +215,12 @@ export interface Proof {
   scope: string;
   points: string[];
 }
-export async function claim(signer: Signer, id: number, to: Address, proofs: Proof[], told: Told) {
+export async function claim(signer: Signer, id: number, to: Address, proofs: Proof[], told: Told): Promise<Address> {
   const args = proofs.map((p) => [BigInt(id), to, zeroAddress, 0n, {
     merkleTreeDepth: BigInt(p.depth), merkleTreeRoot: BigInt(p.root), nullifier: BigInt(p.nullifier),
     message: BigInt(p.message), scope: BigInt(p.scope), points: p.points.map(BigInt),
   }] as never);
-  if (args.length === 1) return send(signer, { ...pool, functionName: "claim", args: args[0]! }, told);
+  if (args.length === 1) return (await send(signer, { ...pool, functionName: "claim", args: args[0]! }, told)).transactionHash;
   const calls = args.map((a) => ({ target: pool.address, allowFailure: false, callData: encodeFunctionData({ abi: ABI, functionName: "claim", args: a }) }));
-  return send(signer, { address: MULTICALL, abi: MULTI, functionName: "aggregate3", args: [calls] }, told);
+  return (await send(signer, { address: MULTICALL, abi: MULTI, functionName: "aggregate3", args: [calls] }, told)).transactionHash;
 }
