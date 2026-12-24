@@ -5,7 +5,9 @@ import type { Board } from "./chain.ts";
 
 const ROLES: [ContractName, string, string][] = [
   ["PayungPool", "Tickets, reserve and payouts", "Tiket, cadangan, dan ganti rugi"],
-  ["TestnetDesk", "Lets anyone run a round on testnet", "Bikin siapa pun bisa coba satu putaran di testnet"],
+  deployment?.contracts.ZecDesk
+    ? ["ZecDesk", "Turns a test ZEC payment into tickets", "Mengubah pembayaran ZEC mainan jadi tiket"]
+    : ["TestnetDesk", "Lets anyone run a round on testnet", "Bikin siapa pun bisa coba satu putaran di testnet"],
   ["Semaphore", "Groups of public ticket codes", "Kumpulan kode publik tiket"],
   ["SemaphoreVerifier", "Checks the proofs", "Pemeriksa bukti"],
   ["TestUSDT", "Test dollars, no value", "Dolar mainan, nggak ada nilainya"],
@@ -29,7 +31,7 @@ export function startOnchain() {
     $("chain-lead").textContent = d && down
       ? say("BSC Testnet did not answer just now. The addresses below still open.", "BSC Testnet lagi nggak menjawab. Alamat di bawah tetap bisa dibuka.")
       : d
-      ? say("These numbers come straight from BSC Testnet, not from our server. We don’t have one.", "Angka ini langsung dari BSC Testnet, bukan dari server kami. Kami nggak punya server.")
+      ? say("These numbers come straight from BSC Testnet, not from our server.", "Angka ini langsung dari BSC Testnet, bukan dari server kami.")
       : say("The contracts are ready for BSC Testnet. Their addresses appear here once they are installed.", "Kontraknya siap buat BSC Testnet. Alamatnya muncul di sini begitu dipasang.");
     $("numbers").hidden = !d;
     numbers();

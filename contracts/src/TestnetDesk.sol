@@ -38,6 +38,10 @@ contract TestnetDesk {
 
     /// @notice Beli dengan uang mainan. Membuka rombongan baru kalau tidak ada yang sedang dijual.
     function buy(PayungPool.Order calldata order) external returns (uint256 id) {
+        return _buy(order);
+    }
+
+    function _buy(PayungPool.Order calldata order) internal returns (uint256 id) {
         id = pool.batchCount();
         PayungPool.Batch memory b = pool.getBatch(id);
         if (b.state != PayungPool.State.Selling || block.timestamp >= b.saleEndsAt) {

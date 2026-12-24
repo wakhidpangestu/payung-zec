@@ -1,44 +1,20 @@
-// Bayar pakai ZEC. Harga tukarnya asli dari NEAR Intents, tapi di testnet yang dikirim cuma TAZ.
-import { deployment } from "./deployment.ts";
+// Bayar tiket pakai ZEC mainan (TAZ) di Zcash Testnet. Alamat setornya dihitung kontrak dari isi pesanan.
+import { sha256 } from "@noble/hashes/sha2";
 import { WalletError } from "./wallet-error.ts";
 
-const API = "https://1click.chaindefuser.com/v0/quote";
-const ZEC = "nep141:zec.omft.near";
-const USDT_BSC = "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near";
-// Permintaan harga saja (dry) tetap wajib menyebut alamat. Ini alamat contoh umum, bukan milik pembeli.
-const EXAMPLE_REFUND = "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs";
-
-export interface Quote {
-  zec: string; // desimal, siap dikirim ke dompet
-  minutes: number;
+const DIGITS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+/** Alamat P2SH testnet (t2…) dari hash 20 byte milik kontrak. */
+export function depositAddress(hash: string): string {
+  const body = Uint8Array.from(`1cba${hash.replace(/^0x/, "")}`.match(/../g)!, (h) => parseInt(h, 16));
+  if (body.length !== 22) throw new Error("hash setor");
+  const all = [...body, ...sha256(sha256(body)).slice(0, 4)];
+  let n = all.reduce((sum, b) => sum * 256n + BigInt(b), 0n);
+  let out = "";
+  for (; n; n /= 58n) out = DIGITS[Number(n % 58n)] + out;
+  return out;
 }
-
-/** Berapa ZEC supaya kontrak menerima tepat `usd`. Tidak membuat pesanan dan tidak mengirim alamat pembeli. */
-export async function quote(usd: number): Promise<Quote> {
-  const response = await fetch(API, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    signal: AbortSignal.timeout(12_000),
-    body: JSON.stringify({
-      dry: true,
-      swapType: "EXACT_OUTPUT",
-      slippageTolerance: 100,
-      originAsset: ZEC,
-      depositType: "ORIGIN_CHAIN",
-      destinationAsset: USDT_BSC,
-      amount: String(BigInt(Math.round(usd * 100)) * 10n ** 16n),
-      refundTo: EXAMPLE_REFUND,
-      refundType: "ORIGIN_CHAIN",
-      recipient: deployment!.contracts.PayungPool.address,
-      recipientType: "DESTINATION_CHAIN",
-      deadline: new Date(Date.now() + 3_600_000).toISOString(),
-    }),
-  });
-  if (!response.ok) throw new Error(`quote ${response.status}`);
-  const { quote: q } = (await response.json()) as { quote?: { amountInFormatted?: string; timeEstimate?: number } };
-  if (!/^\d+(\.\d{1,8})?$/.test(q?.amountInFormatted ?? "") || !Number(q!.amountInFormatted)) throw new Error("quote format");
-  return { zec: q!.amountInFormatted!, minutes: Math.max(1, Math.round((q!.timeEstimate ?? 0) / 60)) };
-}
+/** 300701 zatoshi menjadi "0.00300701". */
+export const zatsToZec = (zats: bigint) => `${zats / 100_000_000n}.${String(zats % 100_000_000n).padStart(8, "0")}`;
 
 export const isTestAddress = (address: string) => /^(utest1|ztestsapling1)[0-9a-z]+$/.test(address);
 
@@ -49,13 +25,13 @@ type Noir = { zcash: {
 } };
 
 /**
- * Kirim TAZ dari saldo privat ke alamat privat milik pengguna sendiri.
- * Alamat testnet dicek tepat sebelum kirim, jadi ZEC asli tidak pernah bisa terkirim dari sini.
+ * Kirim TAZ dari saldo privat ke alamat setor pesanan. Dompet dan tujuannya dicek testnet
+ * tepat sebelum kirim, jadi ZEC asli tidak pernah bisa terkirim dari sini.
  */
-export async function sendTest(noir: Noir, amount: string): Promise<string> {
-  const to = ((await noir.zcash.getAccounts()) ?? (await noir.zcash.connect())).shielded;
-  if (!to) throw new WalletError("no-account");
-  if (!isTestAddress(to)) throw new WalletError("mainnet");
+export async function sendTest(noir: Noir, to: string, amount: string): Promise<string> {
+  const mine = ((await noir.zcash.getAccounts()) ?? (await noir.zcash.connect())).shielded;
+  if (!mine) throw new WalletError("no-account");
+  if (!isTestAddress(mine) || !/^t2[1-9A-HJ-NP-Za-km-z]{33}$/.test(to)) throw new WalletError("mainnet");
   const id = await noir.zcash.sendTransaction({ to, amount, fundingSource: "shielded" });
   if (!/^[0-9a-f]{64}$/i.test(id)) throw new WalletError("failed", "txid");
   return id;

@@ -8,6 +8,7 @@
 | `src/IPriceSource.sol` | What the pool needs from a price contract |
 | `src/TestnetPriceSource.sol` | Pretend price, refuses BNB Chain mainnet |
 | `src/TestnetDesk.sol` | Testnet only: lets anyone run a full round |
+| `src/ZecDesk.sol` | Testnet only: the same, plus tickets paid with test ZEC |
 
 Deployed on BSC Testnet. **Not audited by an outside firm.** Read [`../docs/SECURITY.md`](../docs/SECURITY.md) before using any of this.
 

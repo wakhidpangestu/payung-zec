@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AbiCoder, keccak256 } from "ethers";
 import { payout, premium, presets, spot, today, year } from "../src/price.ts";
-import { isTestAddress, sendTest } from "../src/zec.ts";
+import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
+import { depositAddress as serverAddress, readPayments } from "../api/relay.ts";
 import { BackupError, claimMessage, claimScope, readBackup, writeBackup } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
@@ -45,7 +46,8 @@ test("file cadangan: dibuka lagi, sandi salah ditolak, isi rusak ditolak", async
     await assert.rejects(readBackup(bad, ""), (e) => e instanceof BackupError && e.problem === "format");
 });
 
-test("langkah ZEC: cuma alamat testnet yang boleh, dan balik ke pemiliknya", async () => {
+test("bayar ZEC: cuma dompet dan alamat setor testnet yang boleh", async () => {
+  const T2 = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
   const sent: unknown[] = [];
   const noir = (shielded: string) => ({ zcash: {
     getAccounts: async () => ({ shielded }),
@@ -54,9 +56,38 @@ test("langkah ZEC: cuma alamat testnet yang boleh, dan balik ke pemiliknya", asy
   } });
   for (const real of ["u1abc", "zs1abc", "t1abc", "tm1abc", ""]) {
     assert.equal(isTestAddress(real), false);
-    await assert.rejects(sendTest(noir(real), "0.003"));
+    await assert.rejects(sendTest(noir(real), T2, "0.003"));
   }
+  for (const real of ["t3Vz22vK5z2LcKEdg16Yv4FFneEL1zg9ojd", "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs", "utest1abc", ""])
+    await assert.rejects(sendTest(noir("utest1abc"), real, "0.003"));
   assert.equal(sent.length, 0);
-  assert.equal(await sendTest(noir("utest1abc"), "0.003"), "ab".repeat(32));
-  assert.deepEqual(sent, [{ to: "utest1abc", amount: "0.003", fundingSource: "shielded" }]);
+  assert.equal(await sendTest(noir("utest1abc"), T2, "0.003"), "ab".repeat(32));
+  assert.deepEqual(sent, [{ to: T2, amount: "0.003", fundingSource: "shielded" }]);
+});
+
+test("alamat setor: hash skrip asli menghasilkan alamat t2 yang benar, di web dan di server", async () => {
+  // Skrip dan alamat ini dari Zcash Testnet.
+  for (const [hash, address] of [
+    ["0x0c0bcca02f3cba01a5d7423ac3903d40586399eb", "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v"],
+    ["0xad84b615b30f84099596262976e2800b47bf634a", "t2NNHrgPpE388atmWSF4DxAb3xAoW5Yp45M"],
+  ] as const) {
+    assert.equal(depositAddress(hash), address);
+    assert.equal(await serverAddress(hash), address);
+  }
+  assert.equal(zatsToZec(300_701n), "0.00300701");
+  assert.equal(zatsToZec(150_350_200n), "1.50350200");
+});
+
+test("jawaban asli Zcash Testnet terbaca, dan yang rusak atau milik alamat lain ditolak", () => {
+  const real = "AAAAANoKawogdLLIyd2XYKH50I2hD8IbRWfOAR7ek4VAZ2MPYJTsoxoQAhoXqRQMC8ygLzy6AaXXQjrDkD1AWGOZ64cg0KzzDiiU4z4yI3QyN2VXRGdqRllKR1ZYbXpyWGVWam5iNUozdVhETTl4SDl2CmsKIM4qAL3NQ/2Hne6SoJoAJEBFGXQ/3PnVPYsRwE3MUaF5EAIaF6kUDAvMoC88ugGl10I6w5A9QFhjmeuHINCs8w4oleM+MiN0MjdlV0RnakZZSkdWWG16clhlVmpuYjVKM3VYRE05eEg5doAAAAAQZ3JwYy1zdGF0dXM6IDANCg==";
+  const bytes = new Uint8Array(Buffer.from(real, "base64"));
+  const address = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
+  const got = readPayments(bytes, address);
+  assert.deepEqual(got.map((p) => p.zats), [31_250_000n, 31_250_000n]);
+  assert.equal(got[0]!.txid, "0x1aa3ec94600f6367408593de1e01ce67451bc20fa18dd0f9a16097ddc9c8b274");
+  assert.throws(() => readPayments(bytes, "t2NNHrgPpE388atmWSF4DxAb3xAoW5Yp45M"));
+  assert.throws(() => readPayments(bytes.slice(0, 200), address));
+  assert.throws(() => readPayments(new Uint8Array(), address));
+  const refused = new TextEncoder().encode("grpc-status: 2\r\n");
+  assert.throws(() => readPayments(Uint8Array.from([128, 0, 0, 0, refused.length, ...refused]), address));
 });

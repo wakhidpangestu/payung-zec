@@ -2,12 +2,13 @@
 import data from "./deployment.json" with { type: "json" };
 
 export type Address = `0x${string}`;
-export type ContractName = "PayungPool" | "TestnetDesk" | "TestUSDT" | "TestnetPriceSource" | "Semaphore" | "SemaphoreVerifier";
+export type ContractName = "PayungPool" | "ZecDesk" | "TestnetDesk" | "TestUSDT" | "TestnetPriceSource" | "Semaphore" | "SemaphoreVerifier";
 export interface Deployment {
   chainId: 97;
   rpc?: string; // hanya untuk uji lokal
   block: string;
-  contracts: Record<ContractName, { address: Address; tx: Address }>;
+  /** Meja uji: ZecDesk menerima ZEC mainan, TestnetDesk versi sebelumnya. Hanya salah satu yang terpasang. */
+  contracts: Record<Exclude<ContractName, "ZecDesk" | "TestnetDesk">, { address: Address; tx: Address }> & Partial<Record<"ZecDesk" | "TestnetDesk", { address: Address; tx: Address }>>;
   verified: Partial<Record<ContractName, { sourcify: string | null; bscscan: string }>>;
   round: { batch?: number; buys?: string[]; finish?: string; claims?: { tx: string; to: string }[]; payout?: string; at?: string };
 }

@@ -2,6 +2,7 @@
 import type { Batch, Phase } from "./chain.ts";
 import { deployment, type Address } from "./deployment.ts";
 import { payout } from "./price.ts";
+import { ask, relay } from "./relay.ts";
 import { claimMessage, claimScope, proofFiles, work, type Network } from "./ticket.ts";
 import { num, say } from "./ui.ts";
 import { account } from "./wallet.ts";
@@ -25,7 +26,7 @@ export interface Driver {
   /** `ratio`: harga akhir dibagi harga awal. */
   finish(batch: number, ratio: number, told: Told): Promise<void>;
   /** Buktikan dan ambil dalam satu transaksi. `paid` dipanggil setiap ada tiket yang sudah cair. */
-  collect(batch: number, keys: string[], to: string, told: Told, paid: (keys: string[], p: Paid[]) => void): Promise<void>;
+  collect(batch: number, keys: string[], to: string, viaServer: boolean, told: Told, paid: (keys: string[], p: Paid[]) => void): Promise<void>;
   find(commitments: string[]): Promise<number | null>;
   /** Tiket yang belum pernah diambil, menurut kontrak. */
   unused(batch: number, keys: string[]): Promise<string[]>;
@@ -70,7 +71,7 @@ export function practiceDriver(): Driver {
     async finish(_, r) {
       ratio = r;
     },
-    async collect(batch, keys, to, told, paid) {
+    async collect(batch, keys, to, _viaServer, told, paid) {
       for (const [i, key] of keys.entries()) {
         told(making(i + 1, keys.length));
         const proof = await prove(key, members, to, 97n, EXAMPLE, batch, told);
@@ -106,10 +107,15 @@ export async function testnetDriver(): Promise<Driver> {
     },
     status: async (batch) => shape(await chain.getBatch(batch)),
     async finish(batch, ratio, told) {
+      if (relay().on) {
+        told(say("Sending the final price", "Ngirim harga akhir"));
+        await ask("finish", { batch, ratio });
+        return;
+      }
       told(say("Checking the final price", "Ngecek harga akhir"));
       await chain.finish(signer(), batch, ratio, steps(told));
     },
-    async collect(batch, keys, to, told, paid) {
+    async collect(batch, keys, to, viaServer, told, paid) {
       const members = await chain.getMembers(batch);
       const all: { key: string; proof: Awaited<ReturnType<typeof prove>> }[] = [];
       for (const [i, key] of keys.entries()) {
@@ -119,6 +125,12 @@ export async function testnetDriver(): Promise<Driver> {
         else all.push({ key, proof });
       }
       if (!all.length) return;
+      if (viaServer) {
+        told(say("Payung's server is sending it", "Server Payung lagi ngirim"));
+        const sent = await ask<{ tx: string }>("claim", { batch, to, proofs: all.map((x) => x.proof) });
+        paid(all.map((x) => x.key), all.map((x) => ({ tx: sent.tx, nullifier: x.proof.nullifier })));
+        return;
+      }
       const tx = await chain.claim(signer(), batch, to as Address, all.map((x) => x.proof), steps(told));
       paid(all.map((x) => x.key), all.map((x) => ({ tx, nullifier: x.proof.nullifier })));
     },

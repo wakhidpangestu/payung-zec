@@ -8,7 +8,8 @@ import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./u
 import { account, detail, isNo, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
 import { explain, FAUCET, LOW_GAS, openWallet, ready } from "./wallet-dialog.ts";
-import { quote, TAZ_FAUCETS, zcashTx, type Quote } from "./zec.ts";
+import { ask, checkRelay, relay, RelayError, type TicketState } from "./relay.ts";
+import { depositAddress, TAZ_FAUCETS, zatsToZec, zcashTx } from "./zec.ts";
 
 type Step = "choose" | "save" | "check" | "pay" | "wait" | "collect" | "done";
 const PACKS = [1, 5, 10];
@@ -22,7 +23,7 @@ interface Saved {
   left: string[]; // belum diambil
   buyer?: string;
   tx?: string;
-  zec?: string; // transaksi TAZ, kalau dibayar lewat langkah ZEC
+  zec?: string; // transaksi Zcash Testnet yang membayar tiket ini
 }
 function load(): Saved[] {
   try {
@@ -63,7 +64,8 @@ export function startApp() {
   let sentTo = new Set<string>();
   let news = ""; // kabar baik di bawah tombol
   let withZec = false; // bayar lewat langkah ZEC
-  let offer: Quote | "asking" | "none" | null = null;
+  let deposit: { address: string; zec: string } | "asking" | "none" | null = null; // alamat setor pesanan ini
+  let ownWallet = false; // kirim klaim dari dompet sendiri, bukan lewat server
   let zecTx = "";
   let saved = load();
   let open = false; // halaman aplikasi sedang terlihat
@@ -75,7 +77,7 @@ export function startApp() {
 
   function go(next: Step) {
     step = next;
-    busy = problem = news = "";
+    busy = problem = news = seen = "";
     draw();
     root.focus({ preventScroll: true });
     if (root.getBoundingClientRect().top < 80) root.scrollIntoView({ block: "start" });
@@ -99,6 +101,8 @@ export function startApp() {
       void readGas();
       return say("Not enough test BNB for gas in this account. Nothing was sent.", "tBNB buat gas di akun ini kurang. Nggak ada yang terkirim.");
     }
+    if (e instanceof RelayError && /TooMany/.test(all)) return say("Too many requests from here. Wait a minute.", "Kebanyakan permintaan dari sini. Tunggu semenit.");
+    if (e instanceof RelayError && /Off|ServerDown|Reverted/.test(all)) return say("Payung’s server could not send it. Try again, or send it from your own wallet.", "Server Payung gagal ngirim. Coba lagi, atau kirim dari dompet lu sendiri.");
     if (/SoldOut/.test(all)) return say("This batch is full. The next one opens in under a minute.", "Rombongan ini penuh. Yang berikutnya dibuka kurang dari semenit lagi.");
     if (/TicketAlreadyUsed/.test(all)) return say("That ticket was already collected.", "Tiket itu sudah pernah diambil.");
     if (/WrongState/.test(all)) return say("Someone else just finished this batch. Updating.", "Orang lain barusan menyelesaikan rombongan ini. Diperbarui dulu.");
@@ -111,7 +115,9 @@ export function startApp() {
 
   // Gas dibaca sebelum tombolnya diklik, jadi akun kosong ketahuan duluan.
   let gas: { address: string; value: number } | null = null;
-  const signs = () => live && ready() && (step === "pay" || step === "wait" || step === "collect");
+  /** Setelah tiket jadi, server Payung bisa mengirim transaksinya, jadi dompet BNB Chain tidak perlu muncul. */
+  const viaServer = () => live && relay().on && !ownWallet && step !== "pay";
+  const signs = () => live && ready() && !viaServer() && (step === "pay" || step === "wait" || step === "collect");
   async function readGas() {
     const at = account?.address;
     if (!at || !signs()) return;
@@ -145,7 +151,7 @@ export function startApp() {
   }
 
   /** Jalankan setelah dompet tersambung di jaringan yang benar. */
-  const withWallet = (run: () => void) => (!live || ready() ? run() : openWallet(run));
+  const withWallet = (run: () => void) => (!live || viaServer() || ready() ? run() : openWallet(run));
 
   async function makeTickets() {
     told(say("Making your secret codes", "Bikin kode rahasia lu"));
@@ -154,7 +160,7 @@ export function startApp() {
       keys = made.keys;
       mine = made.commitments;
       ticket = null;
-      offer = null;
+      deposit = null;
       zecTx = "";
       collected = [];
       sentTo = new Set();
@@ -212,10 +218,17 @@ export function startApp() {
           : say("That is a testnet ticket. Switch to BSC Testnet at the top.", "Itu tiket testnet. Pindah ke BSC Testnet di atas."));
       told(say("Looking for your batch", "Nyari rombongan lu"));
       const batch = await driver.find(commitments);
-      if (!batch) return fail("belum dibeli", say("These tickets were never paid for.", "Tiket ini belum pernah dibayar."));
-      const left = await driver.unused(batch, file.tickets);
+      if (!batch && !relay().zec) return fail("belum dibeli", say("These tickets were never paid for.", "Tiket ini belum pernah dibayar."));
       keys = file.tickets;
       mine = commitments;
+      if (!batch) {
+        // Bisa jadi ZEC-nya sudah dikirim tapi tiketnya belum sempat dibuat.
+        ticket = deposit = null;
+        zecTx = "";
+        withZec = true;
+        return go("pay");
+      }
+      const left = await driver.unused(batch, file.tickets);
       remember({ batch, left });
       resume();
     } catch (e) {
@@ -246,7 +259,7 @@ export function startApp() {
     try {
       told(say("Preparing", "Nyiapin"));
       const { batch, tx: hash } = await driver.buy(mine, told);
-      remember({ batch, left: keys, buyer: account?.address, tx: hash, ...(zecTx && { zec: zecTx }) });
+      remember({ batch, left: keys, buyer: account?.address, tx: hash });
       resume();
       void board();
     } catch (e) {
@@ -254,35 +267,77 @@ export function startApp() {
     }
   }
 
-  /** Harga tukar yang sedang berlaku. Kalau layanannya diam, pakai perkiraan dan bilang begitu. */
-  async function ask() {
-    if (offer) return;
-    offer = "asking";
-    const next = await quote(cost()).catch((e) => (console.warn(e), "none" as const));
-    if (offer !== "asking") return;
-    offer = next;
-    if (step === "pay" && !busy) draw();
+  /** Minta alamat setor pesanan ini langsung ke kontrak, bukan ke server. */
+  async function askDeposit() {
+    if (deposit) return;
+    deposit = "asking";
+    const asked = mine;
+    const got = await import("./chain.ts").then((c) => c.zecDeposit(asked)).then(
+      (d) => ({ address: depositAddress(d.hash), zec: zatsToZec(d.zats) }), (e) => (console.warn(e), "none" as const));
+    if (mine !== asked) return;
+    deposit = got;
+    if (step === "pay" && !busy) keepFocus(root, draw);
+    if (got !== "none") void watchZec();
   }
-  const zecNeeded = () => (offer && typeof offer === "object" ? offer.zec : (cost() / spot).toFixed(5));
   let lowTaz = false; // terakhir kali ditolak karena TAZ kurang
   let helpOpen = false;
   async function payZec() {
+    if (!deposit || typeof deposit !== "object") return;
     lowTaz = false;
     told(say("Approve it in NoirWallet. Making the private payment can take a minute.", "Setujui di NoirWallet. Bikin pembayaran privatnya bisa sampai semenit."));
     try {
-      zecTx = await payTestZec(zecNeeded());
+      zecTx = await payTestZec(deposit.address, deposit.zec);
       busy = problem = "";
       draw();
     } catch (e) {
       const what = e instanceof WalletError ? e.problem : "failed";
       lowTaz = /insufficient|not enough|balance/i.test(detail(e).text);
-      fail(e, /insufficient|not enough|balance/i.test(detail(e).text)
+      fail(e, lowTaz
         ? say("Not enough spendable test ZEC. Get some from a faucet below, then wait until NoirWallet shows it as spendable.", "TAZ yang siap dipakai belum cukup. Ambil di keran di bawah, lalu tunggu sampai NoirWallet bilang bisa dipakai.")
         : what === "failed" && !/lock/i.test(detail(e).text)
           ? say(`NoirWallet did not confirm it (${detail(e).text}). Check its activity list before you try again.`, `NoirWallet belum memastikan pembayarannya (${detail(e).text}). Cek daftar aktivitasnya dulu sebelum coba lagi.`)
           : explain(e, "NoirWallet"));
     }
   }
+
+  /** Tanya server apakah ZEC-nya sudah masuk blok. Begitu masuk, servernya langsung membuat tiketnya. */
+  let watching = 0;
+  let seen = ""; // kabar terakhir, ditulis di layar bayar
+  async function watchZec() {
+    clearTimeout(watching);
+    const asked = mine;
+    const still = () => live && step === "pay" && withZec && mine === asked;
+    if (!still()) return;
+    try {
+      const r = await ask<TicketState>("ticket", { commitments: asked });
+      if (!still()) return;
+      if (r.state === "ticket") {
+        const batch = await driver.find(asked);
+        if (!still()) return;
+        if (batch) {
+          remember({ batch, left: keys, tx: r.tx, zec: r.zcashTx || zecTx || undefined });
+          resume();
+          return void board();
+        }
+      }
+      note(r.state === "short"
+        ? say(`${zatsToZec(BigInt(r.zats))} TAZ arrived, which is less than the price. Send the full amount in one payment.`, `Yang masuk ${zatsToZec(BigInt(r.zats))} TAZ, kurang dari harganya. Kirim jumlah penuhnya dalam satu pembayaran.`)
+        : "");
+    } catch (e) {
+      console.warn(e);
+      if (!still()) return;
+      note(/SoldOut/.test(String(e)) ? say("The payment is in, but this batch is full. Your ticket goes into the next one within a minute.", "Pembayarannya sudah masuk, tapi rombongan ini penuh. Tiket lu masuk ke yang berikutnya, kurang dari semenit.")
+        : say("The network check did not answer. Trying again by itself.", "Pengecekan jaringannya nggak menjawab. Dicoba lagi sendiri."));
+    }
+    watching = window.setTimeout(watchZec, document.hidden ? 20_000 : 8000);
+  }
+  function note(text: string) {
+    if (seen === text) return;
+    seen = text;
+    const line = document.getElementById("zec-state");
+    if (line) line.textContent = zecState();
+  }
+  const zecState = () => seen || (zecTx ? say("Sent. Waiting for a Zcash block, usually about a minute.", "Terkirim. Nunggu masuk blok Zcash, biasanya sekitar semenit.") : say("Waiting for your payment. This page notices by itself.", "Nunggu pembayaran lu. Halaman ini tahu sendiri kalau sudah masuk."));
 
   async function finish() {
     try {
@@ -321,7 +376,7 @@ export function startApp() {
     try {
       // Satu-satu berarti satu tiket per klik, supaya alamat dan akunnya bisa diganti di antaranya.
       const now = live && !together ? ticket!.left.slice(0, 1) : ticket!.left;
-      await driver.collect(ticket!.batch, now, goal, told, (done, list) => {
+      await driver.collect(ticket!.batch, now, goal, viaServer(), told, (done, list) => {
         sentTo.add(goal);
         collected.push(...list);
         remember({ batch: ticket!.batch, left: ticket!.left.filter((k) => !done.includes(k)) });
@@ -482,7 +537,7 @@ export function startApp() {
       const seg = el("div", { className: "seg", role: "radiogroup", ariaLabel: say("Pay with", "Bayar pakai") });
       queueMicrotask(() => segmented(seg, () => [say("Test dollars", "Dolar mainan"), say("Test ZEC", "ZEC mainan")], (i) => {
         withZec = i === 1;
-        problem = "";
+        problem = seen = "";
         draw();
         root.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
       }, withZec ? 1 : 0));
@@ -490,35 +545,41 @@ export function startApp() {
         const [head, ...rest] = payPlain();
         return [head!, seg, ...rest];
       }
-      if (zecTx)
+      if (!relay().zec)
         return [
-          title(say("Test ZEC sent. Now the ticket.", "ZEC mainan terkirim. Sekarang tiketnya.")),
-          p(say("On mainnet the swap would now pay the contract. Here the contract hands out test dollars instead, so your BNB Chain wallet signs once.", "Di jaringan utama, hasil tukarnya langsung masuk ke kontrak. Di sini kontraknya ngasih dolar mainan, jadi dompet BNB Chain lu tanda tangan sekali.")),
-          el("a", { className: "tx", href: zcashTx(zecTx), target: "_blank", rel: "noopener noreferrer" }, say("See the shielded payment", "Lihat pembayaran privatnya")),
-          ...signing(button(ready() ? say("Make the ticket", "Jadikan tiket") : say("Connect wallet and make the ticket", "Sambungkan dompet lalu jadikan tiket"), () => withWallet(pay))),
+          title(say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")), seg,
+          p(say("Payung’s server is needed for this and does not answer right now. Test dollars still work.", "Langkah ini butuh server Payung, dan sekarang servernya nggak menjawab. Dolar mainan tetap bisa.")),
+          actions(button(say("Check again", "Cek lagi"), () => void checkRelay().then(() => step === "pay" && draw()))),
         ];
-      void ask();
-      const known = offer && typeof offer === "object" ? offer : null;
+      void askDeposit();
+      const to_ = deposit && typeof deposit === "object" ? deposit : null;
+      const copyButton = (text: string, value: string) => {
+        const b = button(text, () => {
+          navigator.clipboard.writeText(value).then(() => (b.textContent = say("Copied", "Tersalin")), () => (b.textContent = say("Copying was blocked", "Salin diblokir")));
+        }, false);
+        return b;
+      };
       return [
-        title(say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")),
-        seg,
+        title(zecTx ? say("Test ZEC sent.", "ZEC mainan terkirim.") : say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")),
+        ...(zecTx ? [] : [seg]),
         el("dl", { className: "facts small" },
           row(say("Ticket price", "Harga tiket"), usd(cost(), 2)),
-          row(say("Real swap price now", "Harga tukar asli sekarang"), known ? `${num(Number(known.zec), 6)} ZEC` : offer === "none" ? say(`about ${num(cost() / spot, 5)} ZEC`, `sekitar ${num(cost() / spot, 5)} ZEC`) : "…"),
-          ...(known ? [row(say("Real swap time", "Lama tukar asli"), say(`about ${known.minutes} min`, `sekitar ${known.minutes} menit`))] : []),
+          row(say("Send exactly", "Kirim persis"), to_ ? `${to_.zec} TAZ` : "…"),
+          row(say("To this order’s address", "Ke alamat pesanan ini"), to_ ? el("code", { title: to_.address }, short(to_.address)) : "…"),
           ...(zcash?.test && zcash.balance ? [row(say("Your test ZEC", "ZEC mainan lu"), `${zcash.balance} TAZ`)] : [])),
-        p((offer === "none" ? say("The swap service did not answer, so this is our own estimate. ", "Layanan tukarnya nggak menjawab, jadi ini perkiraan kami. ") : say("The price is live from NEAR Intents. ", "Harganya langsung dari NEAR Intents. ")) + say("That swap only takes real ZEC, so this test sends the same amount of test ZEC (TAZ) back to your own shielded address. Real ZEC is refused.", "Jalur itu cuma menerima ZEC asli, jadi tes ini ngirim TAZ (ZEC mainan) sejumlah itu balik ke alamat privat lu sendiri. ZEC asli ditolak."), "note"),
-        actions(offer === "asking" ? button(say("Getting the price", "Ngambil harga"), () => {}) : button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec),
-          button(say("Use test dollars instead", "Pakai dolar mainan aja"), () => {
-            withZec = false;
-            problem = "";
-            draw();
-          }, false)),
-        el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
+        ...(deposit === "none" ? [p(say("The contract could not be read, so there is no address yet.", "Kontraknya gagal dibaca, jadi alamatnya belum ada."), "bad"), actions(button(say("Try again", "Coba lagi"), () => { deposit = null; draw(); }))]
+          : [
+            el("p", { id: "zec-state", role: "status" }, to_ ? zecState() : say("Asking the contract for the address.", "Minta alamatnya ke kontrak.")),
+            ...(zecTx ? [el("a", { className: "tx", href: zcashTx(zecTx), target: "_blank", rel: "noopener noreferrer" }, say("See the payment on Zcash Testnet", "Lihat pembayarannya di Zcash Testnet"))]
+              : to_ ? [actions(button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec), copyButton(say("Copy address", "Salin alamat"), to_.address), copyButton(say("Copy amount", "Salin jumlah"), to_.zec))] : []),
+            p(say("The contract makes this address from your ticket codes, so anyone can match the payment to the ticket. You need no BNB. Payung’s server watches Zcash Testnet and confirms the payment to the contract, so you trust it for that step.", "Alamat ini dibuat kontrak dari kode tiket lu, jadi siapa pun bisa mencocokkan pembayaran dan tiketnya. Lu nggak butuh BNB. Server Payung memantau Zcash Testnet lalu melapor ke kontrak, jadi di langkah ini lu percaya ke server itu."), "note"),
+          ]),
+        ...(zecTx ? [] : [el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
           el("ol", { className: "how-to" },
             el("li", {}, say("In NoirWallet open the menu (☰), Settings, Developer Settings. Turn on Testnet Mode, press Enable & Restart, then unlock it.", "Di NoirWallet buka menu (☰), Settings, Developer Settings. Nyalakan Testnet Mode, tekan Enable & Restart, lalu buka kuncinya.")),
             el("li", {}, say("Copy your shielded address. It starts with utest1.", "Salin alamat privat lu. Depannya utest1.")),
-            el("li", {}, say("Ask for 1 TAZ here: ", "Minta 1 TAZ di sini: "), ...TAZ_FAUCETS.flatMap((u, i) => [...(i ? [say(" or ", " atau ")] : []), el("a", { className: "tx", href: u, target: "_blank", rel: "noopener noreferrer" }, new URL(u).hostname)]), ".")))
+            el("li", {}, say("Ask for 1 TAZ here: ", "Minta 1 TAZ di sini: "), ...TAZ_FAUCETS.flatMap((u, i) => [...(i ? [say(" or ", " atau ")] : []), el("a", { className: "tx", href: u, target: "_blank", rel: "noopener noreferrer" }, new URL(u).hostname)]), "."),
+            el("li", {}, say("Any other Zcash testnet wallet works too. Send the exact amount to the address above.", "Dompet Zcash testnet lain juga bisa. Kirim jumlah persisnya ke alamat di atas."))))]),
       ];
     },
     wait: () => {
@@ -543,7 +604,7 @@ export function startApp() {
           p(status.phase === "sale" ? say("Then the start price locks for everyone.", "Habis itu harga awalnya dikunci buat semua orang.") : say("On testnet, seven days pass in two minutes.", "Di testnet, tujuh hari cuma dua menit.")))),
         p(among),
         p(say("You can close this page. The tickets stay in this browser and in your file.", "Halaman ini boleh ditutup. Tiketnya tetap ada di browser ini dan di file lu."), "note"),
-        ...(ticket?.zec ? [el("a", { className: "tx", href: zcashTx(ticket.zec), target: "_blank", rel: "noopener noreferrer" }, say("See the shielded payment", "Lihat pembayaran privatnya"))] : []),
+        ...(ticket?.zec ? [el("a", { className: "tx", href: zcashTx(ticket.zec), target: "_blank", rel: "noopener noreferrer" }, say("See the ZEC payment", "Lihat pembayaran ZEC-nya"))] : []),
         ...(ticket?.tx ? [tx(ticket.tx, say("See the purchase on BscScan", "Lihat pembeliannya di BscScan"))] : []),
       ];
     },
@@ -571,6 +632,8 @@ export function startApp() {
         const same = (a?: string) => Boolean(a) && a!.toLowerCase() === to.trim().toLowerCase();
         hint.textContent = same(ticket!.buyer) || same(account?.address)
           ? say("That address is already tied to you. A fresh one keeps the purchase and the payout apart.", "Alamat itu sudah nyambung ke lu. Alamat baru bikin pembelian dan pencairannya kepisah.")
+          : viaServer()
+            ? say("Payung’s server sends this and pays the gas, so your wallet does not appear. The server does see your internet address.", "Server Payung yang ngirim dan bayar gasnya, jadi dompet lu nggak kelihatan. Server itu tetap bisa lihat alamat internet lu.")
           : ticket!.buyer && account?.address.toLowerCase() === ticket!.buyer.toLowerCase()
             ? say("The wallet that signs is public. It is the one that bought these tickets, so switch to another account first if you want them apart.", "Dompet yang tanda tangan kelihatan umum. Itu dompet yang tadi beli, jadi ganti akun dulu kalau mau kepisah.")
             : say("Use an address nobody knows is yours.", "Pakai alamat yang orang nggak tahu itu punya lu.");
@@ -585,14 +648,16 @@ export function startApp() {
       }, together ? 0 : 1));
       const now = together ? left : 1;
       const howText = () => together
-        ? say(`One signature for all ${left}. Everyone can see that these tickets have one owner.`, `Satu tanda tangan buat ${left} tiket. Semua orang bisa lihat tiket ini punya satu orang.`)
+        ? say(`All ${left} in one transaction. Everyone can see that these tickets have one owner.`, `${left} tiket dalam satu transaksi. Semua orang bisa lihat tiket ini punya satu orang.`)
+        : viaServer() ? say("One ticket per click. Use a new address for each, with some time in between.", "Satu tiket tiap klik. Tiap tiket pakai alamat baru, kasih jeda juga.")
         : say("One ticket per click. To keep them apart, use a new address and another account for each, with some time in between.", "Satu tiket tiap klik. Biar nggak nyambung, tiap tiket pakai alamat baru dan akun lain, kasih jeda juga.");
       const note = p(howText(), "note");
       return [
         ...head, goal, hint,
         ...(left > 1 ? [how, note] : []),
         ...signing(button(say(`Collect ${usd(each * now, 2)}`, `Ambil ${usd(each * now, 2)}`), () => withWallet(collect)),
-          button(say("Use an example address", "Pakai alamat contoh"), () => { input.value = randomAddress(); check(); }, false)),
+          button(say("Use an example address", "Pakai alamat contoh"), () => { input.value = randomAddress(); check(); }, false),
+          ...(relay().on ? [button(ownWallet ? say("Let Payung send it", "Biar Payung yang ngirim") : say("Send from my wallet", "Kirim dari dompet gua"), () => { ownWallet = !ownWallet; problem = ""; draw(); }, false)] : [])),
       ];
     },
     done: () => {
@@ -763,7 +828,10 @@ export function startApp() {
     }
     reset();
     drawSaved();
-    if (live) void board();
+    if (live) {
+      void board();
+      void checkRelay().then(() => !busy && keepFocus(root, draw));
+    }
   }
   if (deployment) segmented($("mode"), () => ["BSC Testnet", say("Practice", "Latihan")], (i) => void choose(i === 0));
   else $("mode").hidden = true;
@@ -780,7 +848,7 @@ export function startApp() {
     if (now === drawnFor) return;
     drawnFor = now;
     if (busy || (step !== "pay" && step !== "collect")) return;
-    if (lowTaz && Number(zcash?.balance) >= Number(zecNeeded())) (lowTaz = false), (problem = "");
+    if (lowTaz && deposit && typeof deposit === "object" && Number(zcash?.balance) >= Number(deposit.zec)) (lowTaz = false), (problem = "");
     keepFocus(root, draw);
   });
   let first = true;

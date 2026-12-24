@@ -315,11 +315,11 @@ export async function connectZcash() {
   await reading;
   void refreshZcash();
 }
-/** Bayar TAZ dari NoirWallet. Mengembalikan nomor transaksinya. */
-export async function payTestZec(amount: string): Promise<string> {
+/** Bayar TAZ dari NoirWallet ke alamat setor. Mengembalikan nomor transaksinya. */
+export async function payTestZec(to: string, amount: string): Promise<string> {
   await connectZcash();
   try {
-    return await sendTest((await getNoir())!, amount);
+    return await sendTest((await getNoir())!, to, amount);
   } catch (e) {
     if (e instanceof WalletError) throw e;
     throw new WalletError(isNo(e) ? "rejected" : "failed", detail(e).text);

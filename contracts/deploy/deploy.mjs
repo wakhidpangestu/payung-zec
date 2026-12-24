@@ -6,17 +6,23 @@ import { fileURLToPath } from "node:url";
 import { Group } from "@semaphore-protocol/group";
 import { Identity } from "@semaphore-protocol/identity";
 import { generateProof } from "@semaphore-protocol/proof";
+import { secp256k1 } from "@noble/curves/secp256k1";
 import { buildBn128 } from "ffjavascript";
 import {
   createPublicClient, createWalletClient, encodeAbiParameters, formatEther, formatUnits, http, zeroAddress,
 } from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount, publicKeyToAddress } from "viem/accounts";
 import { bscTestnet } from "viem/chains";
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 for (const f of [".env", "../.env"]) if (existsSync(here(f))) process.loadEnvFile(here(f));
 const key = `0x${(process.env.PROJECT_PRIVATE_KEY || process.env.DEPLOYER_PRIVATE_KEY || "").trim().replace(/^0x/i, "")}`;
 if (!/^0x[0-9a-fA-F]{64}$/.test(key)) stop("Kunci wallet testnet tidak ketemu di .env (DEPLOYER_PRIVATE_KEY).");
+
+// Kunci publik server yang memantau Zcash Testnet (api/relay.ts). Bukan rahasia.
+const zecKey = `0x${(process.env.PAYUNG_WATCHER_PUBKEY ?? "").trim().replace(/^0x/i, "").toLowerCase()}`;
+if (!/^0x0[23][0-9a-f]{64}$/.test(zecKey)) stop("PAYUNG_WATCHER_PUBKEY belum diisi: 33 byte kunci publik server.");
+const watcher = publicKeyToAddress(`0x${secp256k1.ProjectivePoint.fromHex(zecKey.slice(2)).toHex(false)}`);
 
 const RPCS = process.env.PAYUNG_RPC
   ? [process.env.PAYUNG_RPC]
@@ -80,21 +86,21 @@ if (!(await pub.getCode({ address: "0x3333333C0A88F9BE4fd23ed0536F9B6c427e3B93" 
 const verifier = await deploy("SemaphoreVerifier");
 const semaphore = await deploy("Semaphore", [verifier]);
 const usdt = await deploy("TestUSDT");
-const desk = await deploy("TestnetDesk", [usdt, semaphore]);
-const pool = await read("TestnetDesk", desk, "pool");
-const prices = await read("TestnetDesk", desk, "prices");
+const desk = await deploy("ZecDesk", [usdt, semaphore, watcher, zecKey]);
+const pool = await read("ZecDesk", desk, "pool");
+const prices = await read("ZecDesk", desk, "prices");
 Object.assign(state.contracts, {
-  PayungPool: { address: pool, tx: state.contracts.TestnetDesk.tx },
-  TestnetPriceSource: { address: prices, tx: state.contracts.TestnetDesk.tx },
+  PayungPool: { address: pool, tx: state.contracts.ZecDesk.tx },
+  TestnetPriceSource: { address: prices, tx: state.contracts.ZecDesk.tx },
 });
-state.block ??= String((await pub.getTransactionReceipt({ hash: state.contracts.TestnetDesk.tx })).blockNumber);
+state.block ??= String((await pub.getTransactionReceipt({ hash: state.contracts.ZecDesk.tx })).blockNumber);
 state.deployer = account.address;
 save();
 
 // ------------------------------------------------------------------ 2. verifikasi
 const args = {
   Semaphore: [["address"], [verifier]],
-  TestnetDesk: [["address", "address"], [usdt, semaphore]],
+  ZecDesk: [["address", "address", "address", "bytes"], [usdt, semaphore, watcher, zecKey]],
   TestnetPriceSource: [["address"], [desk]],
   PayungPool: [["address", "address", "address", "address", "uint64", "uint64"], [usdt, semaphore, prices, desk, 60n, 120n]],
 };
@@ -170,7 +176,7 @@ if (!round.claims) {
   if (!round.batch) {
     round.buys = [];
     for (const part of [mine.slice(0, 5), mine.slice(5)]) {
-      const r = await write("TestnetDesk", desk, "buy", [orderOf(part)]);
+      const r = await write("ZecDesk", desk, "buy", [orderOf(part)]);
       round.batch = Number(await read("PayungPool", pool, "batchCount"));
       round.buys.push(r.transactionHash);
       say(`  beli       5 tiket di rombongan ${round.batch}   ${SCAN}/tx/${r.transactionHash}`);
@@ -190,7 +196,7 @@ if (!round.claims) {
     await sleep(Math.min(10_000, (endsAt - now) * 1000));
   }
   if (!round.finish) {
-    const f = await write("TestnetDesk", desk, "finish", [id, (72_830_000_000n * 43_002n) / 60_969n]); // turun seperti 2 sampai 9 Juni 2026
+    const f = await write("ZecDesk", desk, "finish", [id, (72_830_000_000n * 43_002n) / 60_969n]); // turun seperti 2 sampai 9 Juni 2026
     round.finish = f.transactionHash;
     save();
   }

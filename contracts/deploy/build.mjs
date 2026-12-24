@@ -12,7 +12,7 @@ const TARGETS = {
   SemaphoreVerifier: "node_modules/@semaphore-protocol/contracts/base/SemaphoreVerifier.sol",
   Semaphore: "node_modules/@semaphore-protocol/contracts/Semaphore.sol",
   TestUSDT: "src/TestnetDesk.sol",
-  TestnetDesk: "src/TestnetDesk.sol",
+  ZecDesk: "src/ZecDesk.sol",
   PayungPool: "src/PayungPool.sol",
   TestnetPriceSource: "src/TestnetPriceSource.sol",
 };

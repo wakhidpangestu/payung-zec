@@ -2,7 +2,7 @@
 
 Payung is weekly price protection for people who hold ZEC. A ticket covers $100 of ZEC for seven days. If ZEC ends the week more than 20% down, the ticket pays up to $30. The purchase and the payout cannot be matched on-chain.
 
-There is no server. The web app is a set of static files that talks to the wallet and to a public BNB Chain node.
+The web app is a set of static files that talks to the wallet and to a public BNB Chain node. One small server function (`web/api/relay.ts`) watches Zcash Testnet and sends transactions, so a buyer needs no BNB. It stores nothing. Everything except the ZEC payment also works without it.
 
 ```
  browser                                     BNB Chain
@@ -14,6 +14,31 @@ There is no server. The web app is a set of static files that talks to the walle
 └──────────────────────────────┘            └─────────────────────────────────┘
 ```
 
+## A ZEC payment on testnet
+
+```
+ Zcash Testnet                 server                    BSC Testnet
+ shielded balance
+      │ exact amount
+      ▼
+ t2… address of this order ──► sees the payment ──────► ZecDesk.buyWithZec
+                               signs (order, tx, amount)   tickets + PaidWithZec event
+```
+
+1. The browser builds an order from the ticket codes. Everything else in the order is fixed, so the ticket file is enough to rebuild it.
+2. `ZecDesk.depositHash(order)` gives the script hash of a Zcash address made for that order only. The script is `<order hash> OP_DROP <server key> OP_CHECKSIG`. The browser asks the contract for it, not the server.
+3. The user pays that address from a shielded balance, with NoirWallet or any Zcash testnet wallet.
+4. The server finds the payment in a block through a public Zcash node and signs the order, the Zcash transaction and the amount.
+5. `buyWithZec` checks the signature and the price, creates the tickets and logs `PaidWithZec` with the Zcash transaction id.
+
+To check it yourself, call `depositHash` with the order from the transaction, encode it as a testnet P2SH address, and look at the Zcash transaction named in the event. The money must have gone to that address.
+
+**What you trust.** The contract cannot read Zcash. A dishonest server could confirm a payment that never happened, or refuse to confirm a real one, and it holds the test ZEC that was paid. It cannot take, change or block tickets that already exist.
+
+**What stays private.** The deposit address, the amount and the tickets it paid for are public. The sender is not, if the ZEC came from a shielded balance. The payout is separated from the ticket by the proof, as always.
+
+**What is pretend.** The ZEC, the dollars and the price. The test ZEC is not swapped: the contract prints test dollars once the payment is confirmed. On mainnet a swap service such as NEAR Intents would send real USDT to the order's PayBox and no signature would be needed. That route has not been tried with real money.
+
 ## Contracts
 
 | File | Job |
@@ -23,6 +48,7 @@ There is no server. The web app is a set of static files that talks to the walle
 | `PythMedian.sol` | Middle of five signed Pyth prices, 12 minutes apart |
 | `IPriceSource.sol` | The one function the pool needs from a price contract |
 | `TestnetPriceSource.sol` | Pretend price. Refuses BNB Chain mainnet |
+| `ZecDesk.sol` | Testnet only. A TestnetDesk that also turns test ZEC payments into tickets |
 | `TestnetDesk.sol` | Testnet only. Owns the pool, prints test dollars and opens the owner's tasks to everyone |
 
 Mainnet and testnet use the same `PayungPool`. Only the constructor arguments differ.
@@ -81,6 +107,9 @@ Vite and TypeScript, no framework. The first load is small because the heavy par
 | `app.ts`, `drivers.ts` | The ticket flow, for testnet or for practice | At start |
 | `wallet.ts`, `wallet-dialog.ts` | Wallet discovery (EIP-6963), network switch, wallet links | At start |
 | `chain.ts` | All contract calls (viem) | When the app or live numbers open |
+| `zec.ts` | Zcash deposit address and the NoirWallet payment | At start |
+| `relay.ts` | Talks to the server | At start |
+| `api/relay.ts` | The server: ZEC payments, payouts and finishing a test batch | Runs on Vercel |
 | `docs.ts` | The docs pages | When docs open |
 | `ticket-worker.ts` | Secret codes and proofs, off the main thread | When tickets are made |
 | `public/zk/` | Semaphore proof files, about 4.4 MB | When collecting |
@@ -95,10 +124,7 @@ Runs without a wallet or network. The codes, the file and the proofs are real. T
 
 ## Not built yet
 
-- Paying for a ticket with real shielded ZEC. The PayBox contract is ready for it, but no real ZEC payment has been made. NEAR Intents, the swap route, only takes mainnet ZEC, so BSC Testnet has a rehearsal instead (`web/src/zec.ts`):
-  1. The app asks NEAR Intents for a live quote to turn ZEC into the ticket price in USDT on BNB Chain. It is a dry quote, so no deposit address is created.
-  2. NoirWallet sends that amount of test ZEC (TAZ) from shielded funds back to the user's own shielded address. The app refuses any address that is not a Zcash testnet address.
-  3. The BNB Chain wallet buys the ticket with test dollars. No swap links the two payments.
-- A relayer that pays gas for claims. The contract already supports one, with the fee fixed inside the proof.
+- Paying for a ticket with real ZEC on mainnet. `PayBox` is ready for it, but it has not been tried.
+- A Zcash light client in the contract, which would remove the trust in the server.
 - Mobile wallets through WalletConnect. Phone users open the site inside their wallet's own browser.
 - A service that sends the prices on mainnet.

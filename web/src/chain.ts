@@ -11,6 +11,8 @@ const ABI = parseAbi([
   "struct Batch { uint8 state; uint64 openedAt; uint64 saleEndsAt; uint64 claimEndsAt; uint32 maxTickets; uint32 tickets; uint32 claimed; uint256 groupId; uint256 premium; uint256 startPrice; uint256 endPrice; uint256 payout; }",
   "struct SemaphoreProof { uint256 merkleTreeDepth; uint256 merkleTreeRoot; uint256 nullifier; uint256 message; uint256 scope; uint256[8] points; }",
   "function buy(Order order) returns (uint256 id)",
+  "function depositHash(Order order) view returns (bytes20)",
+  "function zecPrice(uint256 tickets) view returns (uint64)",
   "function finish(uint256 id, uint256 endPrice)",
   "function claim(uint256 id, address to, address relayer, uint256 fee, SemaphoreProof proof)",
   "function getBatch(uint256 id) view returns (Batch)",
@@ -45,7 +47,7 @@ const client = createPublicClient({
   pollingInterval: 1500,
 });
 const pool = { address: d.contracts.PayungPool.address, abi: ABI } as const;
-const desk = { address: d.contracts.TestnetDesk.address, abi: ABI } as const;
+const desk = { address: (d.contracts.ZecDesk ?? d.contracts.TestnetDesk)!.address, abi: ABI } as const;
 
 export type Phase = "sale" | "term" | "ready" | "settled" | "refunded" | "expired";
 export interface Batch {
@@ -176,6 +178,22 @@ export async function buy(signer: Signer, commitments: string[], told: Told) {
   const batch = await findBatch(commitments[0]!);
   if (!batch) throw new Error("rombongan tidak ketemu");
   return { tx, batch };
+}
+
+/** Isi pesanan ZEC hanya bergantung pada tiketnya, jadi bisa disusun ulang dari file tiket. Sama dengan api/relay.ts. */
+const zecOrder = (commitments: string[]) => ({
+  commitments: commitments.map(BigInt),
+  maxPremium: PREMIUM,
+  expiresAt: 4_102_444_800n,
+  refundKey: "0x000000000000000000000000000000000000dEaD" as Address,
+});
+/** Alamat setor dan harga pesanan ini, dihitung oleh kontraknya. */
+export async function zecDeposit(commitments: string[]): Promise<{ hash: string; zats: bigint }> {
+  const [hash, zats] = await Promise.all([
+    client.readContract({ ...desk, functionName: "depositHash", args: [zecOrder(commitments)] }),
+    client.readContract({ ...desk, functionName: "zecPrice", args: [BigInt(commitments.length)] }),
+  ]);
+  return { hash, zats };
 }
 
 /** `ratio` adalah harga akhir dibagi harga awal. Di testnet siapa pun boleh memilihnya. */

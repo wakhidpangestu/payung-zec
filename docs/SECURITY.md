@@ -9,7 +9,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 | Check | Result |
 |---|---|
 | Line-by-line reading of all six files, then an attack written for each part | 1 vulnerability and 2 design weaknesses found, all fixed |
-| Foundry tests | 69 of 69 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
+| Foundry tests | 77 of 77 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
 | Real zero-knowledge proofs in the claim tests | Generated with the official Semaphore 4.13 files, not mocked |
 | Slither 0.11 | No new problem. The warnings are explained below |
 | Mutation test: break one line, see if a test fails | 229 of 237 broken versions caught. The other 8 behave the same as the original |
@@ -69,7 +69,10 @@ Eight versions still pass every test, because the change makes no difference:
 - **No final price.** Pyth data for the final price needs an API key. If nobody sends it within seven days, holders get back only what they paid. A second party that is not the provider must be able to send it before real money is used.
 - **Dependencies.** The pool trusts Pyth, USDT, Semaphore and Semaphore's trusted setup. If USDT freezes the contract, nothing here can help. The width of Pyth's price range is not checked. The middle of five prices, 12 minutes apart, softens a bad one.
 - **Small batches.** The contract hides which purchase a payout belongs to. With three buyers, a guess is right one time in three.
-- **The account that pays gas is public.** There is no relayer yet. Collecting with the wallet that bought the tickets links the two.
+- **The account that pays gas is public.** On testnet the server sends payouts by default, so the buyer's wallet does not appear. If the server is off, or the user picks their own wallet, that wallet is visible.
+- **The server is trusted for ZEC payments.** Its key confirms payments to `ZecDesk`. A leaked key could make test tickets without a payment and spend the server's test BNB. It cannot touch existing tickets, payouts or the pool's rules. The key lives in the hosting provider's settings, never in this repository.
+- **The server sees internet addresses.** It could link a ZEC payment and a payout that come from the same connection. It keeps no records, but nobody can check that from outside.
+- **The server can be drained.** Payouts are free to request, so someone could use up its test BNB with valid tickets. It then switches off and wallets take over. A mainnet version should charge the fee that the contract already supports.
 - **Copied ticket codes.** Someone can buy tickets using codes copied from another pending purchase. The victim's purchase then fails in that batch and the money can be refunded. The attacker has paid for tickets only the victim can collect.
 - **Wrong token.** Tokens other than USDT sent to a one-time address stay there.
 - **Lost ticket file.** The secret codes exist only in the buyer's file and browser. Nobody can restore them.
