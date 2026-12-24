@@ -1,0 +1,632 @@
+// Halaman aplikasi: satu tiket dari beli sampai cair, di BSC Testnet atau sebagai latihan.
+import type { Board, Batch } from "./chain.ts";
+import { deployment, SCAN, short } from "./deployment.ts";
+import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
+import { COVER, payout, premium, presets, spot, today } from "./price.ts";
+import { BackupError, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
+import { $, el, num, percent, render, say, segmented, usd } from "./ui.ts";
+import { account, detail, isNo, onWallet } from "./wallet.ts";
+import { openWallet, ready } from "./wallet-dialog.ts";
+
+type Step = "choose" | "save" | "check" | "pay" | "wait" | "collect" | "done";
+const PACKS = [1, 5, 10];
+const STORE = "payung-testnet-tickets";
+
+/** Tiket testnet yang diingat browser ini. Uangnya mainan, jadi boleh. Di jaringan utama cuma file yang menyimpan. */
+interface Saved {
+  pool: string;
+  batch: number;
+  keys: string[];
+  left: string[]; // belum diambil
+  buyer?: string;
+  tx?: string;
+}
+function load(): Saved[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(STORE) ?? "[]") as Saved[];
+    return list.filter((s) => s.pool === deployment?.contracts.PayungPool.address);
+  } catch {
+    return [];
+  }
+}
+function keep(list: Saved[]) {
+  try {
+    localStorage.setItem(STORE, JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // Penyimpanan diblokir: file cadangan tetap jadi satu-satunya simpanan.
+  }
+}
+
+const seconds = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const tx = (hash: string, text: string) => el("a", { className: "tx", href: `${SCAN}/tx/${hash}`, target: "_blank", rel: "noopener noreferrer" }, text);
+
+export function startApp() {
+  const root = $("work");
+  let driver: Driver = practiceDriver();
+  let live = Boolean(deployment);
+  let step: Step = "choose";
+  let pack = 0;
+  let keys: string[] = [];
+  let mine: string[] = [];
+  let ticket: Saved | null = null;
+  let status: Status | null = null;
+  let locked = false;
+  let crash = true;
+  let together = false;
+  let to = "";
+  let busy = "";
+  let problem = "";
+  let collected: Paid[] = [];
+  let sentTo = "";
+  let saved = load();
+  let open = false; // halaman aplikasi sedang terlihat
+
+  const ratio = () => {
+    const w = crash ? presets.crash : presets.calm;
+    return w.prices[7]! / w.prices[0]!;
+  };
+
+  function go(next: Step) {
+    step = next;
+    busy = problem = "";
+    draw();
+    root.focus({ preventScroll: true });
+    if (root.getBoundingClientRect().top < 80) root.scrollIntoView({ block: "start" });
+  }
+  function told(text: string) {
+    busy = text;
+    draw();
+  }
+  function fail(e: unknown, text: string) {
+    console.warn(e);
+    busy = "";
+    problem = text;
+    draw();
+    root.querySelector(".status")!.scrollIntoView({ block: "nearest" });
+  }
+  /** Kalimat yang berguna buat pengguna dari kesalahan kontrak atau dompet. */
+  function why(e: unknown, otherwise: string) {
+    const all = `${(e as Error)?.message ?? ""} ${detail(e).text}`;
+    if (isNo(e)) return say("You declined it in the wallet. Nothing was sent.", "Lu tolak di dompet. Nggak ada yang terkirim.");
+    if (/insufficient funds|exceeds the balance/i.test(all)) return say("Not enough test BNB for gas. Click your wallet at the top to find the faucet.", "tBNB buat gas kurang. Klik dompet lu di atas buat buka keran gratisnya.");
+    if (/SoldOut/.test(all)) return say("This batch is full. The next one opens in under a minute.", "Rombongan ini penuh. Yang berikutnya dibuka kurang dari semenit lagi.");
+    if (/TicketAlreadyUsed/.test(all)) return say("That ticket was already collected.", "Tiket itu sudah pernah diambil.");
+    if (/WrongState/.test(all)) return say("Someone else just finished this batch. Updating.", "Orang lain barusan menyelesaikan rombongan ini. Diperbarui dulu.");
+    if (/chain|network.*mismatch/i.test(all) && !ready()) return say("Your wallet is on another network. Click it at the top to switch.", "Dompet lu ada di jaringan lain. Klik di atas buat pindah.");
+    if (/fetch|timed? ?out|HTTP request|network/i.test(all)) return say("The testnet did not answer. Check your connection and try again.", "Jaringan testnet nggak menjawab. Cek internet lu, lalu coba lagi.");
+    return otherwise;
+  }
+
+  /** Jalankan setelah dompet tersambung di jaringan yang benar. */
+  const withWallet = (run: () => void) => (!live || ready() ? run() : openWallet(run));
+
+  async function makeTickets() {
+    told(say("Making your secret codes", "Bikin kode rahasia lu"));
+    try {
+      const made = await work("create", { count: PACKS[pack]! });
+      keys = made.keys;
+      mine = made.commitments;
+      ticket = null;
+      collected = [];
+      go("save");
+    } catch (e) {
+      fail(e, say("Your browser could not make the codes. Try a newer browser.", "Browser lu nggak bisa bikin kodenya. Coba browser yang lebih baru."));
+    }
+  }
+
+  const fileName = () => (live ? "payung-testnet.json" : "payung-latihan.json");
+  async function save(password: string) {
+    told(say("Preparing the file", "Nyiapin filenya"));
+    try {
+      const data = await writeBackup(keys, password, driver.network);
+      locked = Boolean(password);
+      const host = (window as { claude?: { use(name: string): Promise<{ save(f: { filename: string; data: string }): Promise<unknown> } | null> } }).claude;
+      if (host) {
+        const saver = await Promise.race([host.use("downloads"), new Promise<null>((r) => setTimeout(r, 4000, null))]);
+        if (!saver) throw new Error("downloads unavailable");
+        await saver.save({ filename: fileName(), data });
+      } else {
+        const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+        el("a", { href: url, download: fileName() }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+      go("check");
+    } catch (e) {
+      fail(e, say("The file was not saved. Try again, or copy it as text.", "Filenya belum kesimpan. Coba lagi, atau salin sebagai teks."));
+    }
+  }
+  async function copy(password: string) {
+    try {
+      await navigator.clipboard.writeText(await writeBackup(keys, password, driver.network));
+      locked = Boolean(password);
+      go("check");
+    } catch (e) {
+      fail(e, say("Copying was blocked. Save the file instead.", "Salin diblokir browser. Simpan filenya saja."));
+    }
+  }
+
+  async function openFile(text: string, password: string) {
+    if (busy) return; // satu tempelan bisa memicu lebih dari satu kejadian
+    told(say("Reading the file", "Baca filenya"));
+    try {
+      const file = await readBackup(text, password);
+      const { commitments } = await work("open", { keys: file.tickets });
+      if (step === "check") {
+        if (commitments.join() !== mine.join())
+          return fail("beda file", say("That file holds other tickets. Choose the one you just saved.", "Itu file tiket lain. Pilih file yang barusan disimpan."));
+        return go("pay");
+      }
+      if (file.network !== driver.network)
+        return fail("beda jaringan", file.network === "practice"
+          ? say("That is a practice ticket. Switch to Practice at the top.", "Itu tiket latihan. Pindah ke Latihan di atas.")
+          : say("That is a testnet ticket. Switch to BSC Testnet at the top.", "Itu tiket testnet. Pindah ke BSC Testnet di atas."));
+      told(say("Looking for your batch", "Nyari rombongan lu"));
+      const batch = await driver.find(commitments);
+      if (!batch) return fail("belum dibeli", say("These tickets were never paid for.", "Tiket ini belum pernah dibayar."));
+      const left = await driver.unused(batch, file.tickets);
+      keys = file.tickets;
+      mine = commitments;
+      remember({ batch, left });
+      resume();
+    } catch (e) {
+      const wrong = e instanceof BackupError && e.problem === "password";
+      fail(e, wrong ? say("Wrong password, or the file is damaged.", "Sandinya salah, atau filenya rusak.")
+        : e instanceof BackupError ? say("That is not a Payung ticket file.", "Itu bukan file tiket Payung.")
+        : why(e, say("The tickets could not be opened. Try again.", "Tiketnya gagal dibuka. Coba lagi.")));
+    }
+  }
+
+  function remember(x: { batch: number; left: string[]; buyer?: string; tx?: string }) {
+    const before = saved.find((s) => s.keys[0] === keys[0]);
+    ticket = { pool: deployment?.contracts.PayungPool.address ?? "", keys, ...before, ...x };
+    if (!live) return;
+    saved = [ticket, ...saved.filter((s) => s.keys[0] !== keys[0])];
+    keep(saved);
+    drawSaved();
+  }
+  function resume() {
+    status = null;
+    collected = [];
+    go("wait");
+    void poll();
+  }
+
+  async function pay() {
+    try {
+      told(say("Preparing", "Nyiapin"));
+      const { batch, tx: hash } = await driver.buy(mine, told);
+      remember({ batch, left: keys, buyer: account?.address, tx: hash });
+      resume();
+      void board();
+    } catch (e) {
+      fail(e, why(e, say("The purchase did not go through. Nothing was taken. Try again.", "Pembeliannya gagal. Nggak ada yang kepotong. Coba lagi.")));
+    }
+  }
+
+  async function finish() {
+    try {
+      await driver.finish(ticket!.batch, ratio(), told);
+    } catch (e) {
+      const text = why(e, say("The week could not be finished. Try again.", "Minggunya gagal diselesaikan. Coba lagi."));
+      if (!/WrongState/.test(String((e as Error)?.message))) return fail(e, text);
+    }
+    busy = "";
+    await poll();
+    void board();
+  }
+
+  let polling = 0;
+  async function poll() {
+    clearTimeout(polling);
+    if (!ticket || (step !== "wait" && step !== "collect")) return;
+    try {
+      const next = await driver.status(ticket.batch);
+      if (step !== "wait" || busy) return void (status = next);
+      const moved = next.phase !== status?.phase || next.tickets !== status?.tickets;
+      status = next;
+      problem = "";
+      if (next.phase === "settled" || next.phase === "refunded" || next.phase === "expired") return go("collect");
+      if (moved) draw();
+    } catch (e) {
+      if (!status) fail(e, why(e, say("The batch could not be read. Trying again.", "Rombongannya gagal dibaca. Dicoba lagi.")));
+    }
+    if (live) polling = window.setTimeout(poll, 4000);
+  }
+
+  async function collect() {
+    const goal = live ? to.trim() : randomAddress();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(goal)) return fail("alamat", say("That is not a BNB Chain address. It starts with 0x and has 42 characters.", "Itu bukan alamat BNB Chain. Depannya 0x dan panjangnya 42 karakter."));
+    collected = [];
+    sentTo = goal;
+    try {
+      await driver.collect(ticket!.batch, ticket!.left, goal, together, told, (done, list) => {
+        collected.push(...list);
+        remember({ batch: ticket!.batch, left: ticket!.left.filter((k) => !done.includes(k)) });
+      });
+      go("done");
+      void board();
+    } catch (e) {
+      fail(e, why(e, say("Not everything was collected. Your tickets are still safe. Try again.", "Belum semuanya keambil. Tiket lu masih aman. Coba lagi.")));
+    }
+  }
+
+  function reset() {
+    keys = [];
+    mine = [];
+    ticket = status = null;
+    collected = [];
+    to = "";
+    go("choose");
+  }
+
+  // -------------------------------------------------------------- tampilan
+
+  const button = (text: string, onclick: () => void, main = true) =>
+    el("button", { type: "button", className: `pill ${main ? "white" : "glass"}`, onclick, disabled: Boolean(busy) }, text);
+  const title = (text: string) => el("h3", {}, text);
+  const p = (text: string, cls = "") => el("p", { className: cls }, text);
+  const actions = (...items: HTMLElement[]) => el("div", { className: "actions" }, ...items);
+  const field = (id: string, label: string, props: Record<string, unknown>) =>
+    el("label", { className: "field" }, el("span", {}, label), el("input", { id, ...props }));
+  const row = (k: string, v: Node | string, cls = "") => el("div", {}, el("dt", {}, k), el("dd", { className: cls }, v));
+
+  let chosen = ""; // isi file yang dipilih, menunggu sandi
+  let chosenName = "";
+  function opener() {
+    const file = el("input", { type: "file", id: "backup-file", accept: ".json,application/json", className: "visually-hidden" });
+    file.addEventListener("change", async () => {
+      const f = file.files?.[0];
+      if (!f) return;
+      chosen = f.size < 20_000 ? await f.text() : "";
+      chosenName = f.name;
+      if (chosen.includes('"locked"')) {
+        locked = true;
+        problem = "";
+        draw();
+        $("backup-open").focus();
+      } else void openFile(chosen, "");
+    });
+    const parts: HTMLElement[] = [
+      el("label", { className: "dropzone" }, file, el("b", {}, chosenName || say("Choose the file", "Pilih filenya")), el("span", {}, fileName())),
+    ];
+    if (chosen.includes('"locked"'))
+      parts.push(el("form", { className: "inline", onsubmit: (e: Event) => {
+        e.preventDefault();
+        void openFile(chosen, $<HTMLInputElement>("backup-open").value);
+      } },
+        field("backup-open", say("File password", "Sandi file"), { type: "password", autocomplete: "off" }),
+        el("button", { className: "pill white", type: "submit", disabled: Boolean(busy) }, say("Open", "Buka"))));
+    const paste = el("textarea", { id: "backup-text", rows: 2, spellcheck: false });
+    paste.addEventListener("input", () => {
+      const text = paste.value.trim();
+      if (!text.endsWith("}")) return;
+      chosen = text;
+      chosenName = say("Pasted text", "Teks tempelan");
+      if (text.includes('"locked"')) draw();
+      else void openFile(text, "");
+    });
+    parts.push(el("label", { className: "field" }, el("span", {}, say("Or paste the copied text", "Atau tempel teks salinannya")), paste));
+    return parts;
+  }
+
+  function ending(info: HTMLElement) {
+    const seg = el("div", { className: "seg", role: "radiogroup", ariaLabel: say("How the week goes", "Jalannya minggu ini") });
+    queueMicrotask(() => segmented(seg, () => [say("ZEC crashes", "ZEC jatuh"), say("ZEC stays calm", "ZEC tenang")], (i) => {
+      crash = !i;
+      info.textContent = endingText();
+    }, crash ? 0 : 1));
+    return seg;
+  }
+  const endingText = () => {
+    const c = percent(Math.round((ratio() - 1) * 1000) / 10);
+    return say(`From a real past week: ZEC ${c}. Each ticket would pay ${usd(payout(1, ratio()), 2)}.`, `Dari minggu asli: ZEC ${c}. Tiap tiket bakal cair ${usd(payout(1, ratio()), 2)}.`);
+  };
+
+  const cost = () => PACKS[pack]! * premium(today);
+  const views: Record<Step, () => (Node | string)[]> = {
+    choose: () => {
+      const seg = el("div", { className: "seg", role: "radiogroup", ariaLabel: say("Tickets", "Tiket") });
+      queueMicrotask(() => segmented(seg, () => PACKS.map((n) => usd(n * COVER)), (i) => {
+        pack = i;
+        draw();
+        root.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+      }, pack));
+      return [
+        title(say("How much ZEC should it cover?", "Mau lindungi ZEC berapa?")),
+        seg,
+        p(say(`${usd(cost(), 2)} today. Pays up to ${usd(PACKS[pack]! * 30)}.`, `${usd(cost(), 2)} hari ini. Cair paling banyak ${usd(PACKS[pack]! * 30)}.`)),
+        p(live ? say("On testnet the contract gives you the test dollars. You only pay gas in free test BNB.", "Di testnet dolar mainannya dikasih kontrak. Lu cuma bayar gas pakai tBNB gratis.")
+          : say("Practice mode runs inside this page. No wallet needed.", "Mode latihan jalan di dalam halaman ini. Nggak perlu dompet."), "note"),
+        actions(button(say("Make my tickets", "Bikin tiket gua"), makeTickets)),
+        el("details", { open: Boolean(chosen) }, el("summary", {}, say("I already have a ticket file", "Gua sudah punya file tiket")), ...opener()),
+      ];
+    },
+    save: () => {
+      const pass = field("backup-pass", say("Password for the file (optional)", "Sandi file (boleh kosong)"), { type: "password", autocomplete: "new-password" });
+      const value = () => pass.querySelector("input")!.value;
+      return [
+        title(say("Save this before you pay.", "Simpan ini sebelum bayar.")),
+        p(say("Whoever holds this file can collect the money. If you lose it, nobody can get it back for you.", "Siapa pun yang pegang file ini bisa ambil uangnya. Kalau hilang, nggak ada yang bisa balikin.")),
+        pass,
+        actions(button(say("Save ticket file", "Simpan file tiket"), () => save(value())), button(say("Copy as text", "Salin teksnya"), () => copy(value()), false),
+          ...(live ? [button(say("Skip, it’s test money", "Lewati, ini uang mainan"), () => go("pay"), false)] : [])),
+      ];
+    },
+    check: () => [
+      title(say("Now open it again.", "Sekarang buka lagi filenya.")),
+      p(locked ? say("This checks that the file and the password really work.", "Biar yakin file dan sandinya beneran bisa dipakai.")
+        : say("This checks that the file is really on your device.", "Biar yakin filenya beneran ada di perangkat lu.")),
+      ...opener(),
+      actions(button(say("Save it again", "Simpan ulang"), () => go("save"), false)),
+    ],
+    pay: () => [
+      title(live ? say("One signature and you’re covered.", "Satu tanda tangan, langsung terlindungi.") : say("File works. Time to pay.", "Filenya aman. Tinggal bayar.")),
+      p(live
+        ? say(`${PACKS[pack]} ${pack ? "tickets" : "ticket"} for ${usd(cost(), 2)} in test dollars. Only the public codes go on-chain. The secret codes stay here.`, `${PACKS[pack]} tiket seharga ${usd(cost(), 2)} dolar mainan. Yang masuk ke jaringan cuma kode publiknya. Kode rahasianya tetap di sini.`)
+        : say(`${usd(cost(), 2)}, about ${num(cost() / spot, 5)} ZEC. In practice mode nothing leaves your wallet.`, `${usd(cost(), 2)}, sekitar ${num(cost() / spot, 5)} ZEC. Di mode latihan nggak ada yang keluar dari dompet.`)),
+      actions(button(live ? (ready() ? say("Buy on testnet", "Beli di testnet") : say("Connect wallet and buy", "Sambungkan dompet lalu beli")) : say("Pretend to pay", "Pura-pura bayar"), () => withWallet(pay))),
+    ],
+    wait: () => {
+      if (!status) return [title(say("Finding your batch.", "Nyari rombongan lu.")), p(say("Reading it from the network.", "Dibaca langsung dari jaringan."))];
+      const count = keys.length;
+      const among = status.tickets > count
+        ? say(`Your ${count} sit among ${status.tickets} tickets in this batch.${live ? "" : " This page made the rest."}`, `${count} tiket lu ada di antara ${status.tickets} tiket rombongan ini.${live ? "" : " Sisanya dibuat halaman ini."}`)
+        : say(`Yours ${count > 1 ? "are the only ones" : "is the only one"} in this batch so far, so there is no crowd to hide in yet.`, `Baru tiket lu yang ada di rombongan ini, jadi belum ada keramaian buat sembunyi.`);
+      if (status.phase === "ready") {
+        const info = p(endingText());
+        return [
+          title(live ? say("Seven days are over. How did it end?", "Tujuh hari lewat. Akhirnya gimana?") : say("Umbrella up. Pick how the week goes.", "Payung kebuka. Pilih jalannya minggu ini.")),
+          p(among), ending(info), info,
+          ...(live ? [p(say("Only on testnet: whoever finishes the batch picks the price. On mainnet it comes from Pyth.", "Khusus testnet: yang menyelesaikan rombongan boleh pilih harganya. Di jaringan utama harganya dari Pyth."), "note")] : []),
+          actions(button(live ? say("Finish the week", "Selesaikan minggunya") : say("Skip to day 7", "Lompat ke hari ke-7"), () => withWallet(finish))),
+        ];
+      }
+      const ring = el("div", { className: "ring", id: "ring" }, el("b", { id: "ring-time" }, "–:––"));
+      return [
+        el("div", { className: "row waiting" }, ring, el("div", {},
+          title(status.phase === "sale" ? say("Sale still open.", "Penjualan masih buka.") : say("Your umbrella is up.", "Payung lu sudah kebuka.")),
+          p(status.phase === "sale" ? say("Then the start price locks for everyone.", "Habis itu harga awalnya dikunci buat semua orang.") : say("On testnet, seven days pass in two minutes.", "Di testnet, tujuh hari cuma dua menit.")))),
+        p(among),
+        p(say("You can close this page. The tickets stay in this browser and in your file.", "Halaman ini boleh ditutup. Tiketnya tetap ada di browser ini dan di file lu."), "note"),
+        ...(ticket?.tx ? [tx(ticket.tx, say("See the purchase on BscScan", "Lihat pembeliannya di BscScan"))] : []),
+      ];
+    },
+    collect: () => {
+      const each = status?.payout ?? 0;
+      const left = ticket!.left.length;
+      if (status?.phase === "expired" || !left)
+        return [title(left ? say("The 30 days are over.", "Waktu 30 harinya habis.") : say("These tickets were already collected.", "Tiket ini sudah diambil semua.")), actions(button(say("New tickets", "Tiket baru"), reset))];
+      if (!each)
+        return [
+          title(say("The week was calm. Nothing to collect.", "Minggunya tenang. Nggak ada yang cair.")),
+          p(say("The ticket price is gone, like any insurance you didn’t need.", "Harga tiketnya hangus, kayak asuransi yang nggak kepakai.")),
+          actions(button(say("Start over", "Ulang dari awal"), () => { crash = true; reset(); })),
+        ];
+      const head = [
+        title(status?.phase === "refunded" ? say(`Batch cancelled. ${usd(each, 2)} back per ticket.`, `Rombongan batal. ${usd(each, 2)} balik per tiket.`) : say(`Each ticket pays ${usd(each, 2)}.`, `Tiap tiket cair ${usd(each, 2)}.`)),
+        p(say("Your browser proves you hold a ticket in this batch, without saying which one.", "Browser lu membuktikan lu punya tiket di rombongan ini, tanpa bilang yang mana.")),
+      ];
+      if (!live) return [...head, actions(button(say(`Collect ${usd(each * left, 2)}`, `Ambil ${usd(each * left, 2)}`), collect))];
+      const goal = field("to", say("Send the money to", "Kirim uangnya ke"), { type: "text", value: to, placeholder: "0x…", spellcheck: false, autocomplete: "off", inputMode: "text" });
+      const input = goal.querySelector("input")!;
+      const hint = p("", "note");
+      const check = () => {
+        to = input.value;
+        const same = (a?: string) => Boolean(a) && a!.toLowerCase() === to.trim().toLowerCase();
+        hint.textContent = same(ticket!.buyer) || same(account?.address)
+          ? say("That address is already tied to you. A fresh one keeps the purchase and the payout apart.", "Alamat itu sudah nyambung ke lu. Alamat baru bikin pembelian dan pencairannya kepisah.")
+          : ticket!.buyer && account?.address.toLowerCase() === ticket!.buyer.toLowerCase()
+            ? say("The wallet that signs is public. It is the one that bought these tickets, so switch to another account first if you want them apart.", "Dompet yang tanda tangan kelihatan umum. Itu dompet yang tadi beli, jadi ganti akun dulu kalau mau kepisah.")
+            : say("Use an address nobody knows is yours.", "Pakai alamat yang orang nggak tahu itu punya lu.");
+      };
+      input.addEventListener("input", check);
+      check();
+      const how = el("div", { className: "seg", role: "radiogroup", ariaLabel: say("How to collect", "Cara ambil") });
+      if (left > 1) queueMicrotask(() => segmented(how, () => [say("One by one", "Satu-satu"), say("All at once", "Sekaligus")], (i) => {
+        together = i === 1;
+        note.textContent = howText();
+      }, together ? 1 : 0));
+      const howText = () => together
+        ? say("One signature, but everyone sees these tickets have one owner.", "Satu tanda tangan, tapi semua orang tahu tiket ini punya satu orang.")
+        : say(`${left} signatures. The tickets look unrelated if you also space them out.`, `${left} tanda tangan. Tiketnya kelihatan nggak berhubungan, apalagi kalau dikasih jeda.`);
+      const note = p(howText(), "note");
+      return [
+        ...head, goal, hint,
+        ...(left > 1 ? [how, note] : []),
+        actions(button(say(`Collect ${usd(each * left, 2)}`, `Ambil ${usd(each * left, 2)}`), () => withWallet(collect)),
+          button(say("Use an example address", "Pakai alamat contoh"), () => { input.value = randomAddress(); check(); }, false)),
+      ];
+    },
+    done: () => {
+      const each = status?.payout ?? 0;
+      const paidNow = collected.filter((c) => c.tx || !live);
+      const first = collected.at(-1);
+      const links = [...new Set(paidNow.map((c) => c.tx).filter((x): x is string => Boolean(x)))];
+      if (!paidNow.length)
+        return [title(say("These tickets were already collected.", "Tiket ini sudah pernah diambil.")), p(say("The contract remembers every used ticket, so nothing was sent again.", "Kontrak mengingat tiap tiket yang sudah dipakai, jadi nggak ada yang dikirim lagi.")), actions(button(say("New tickets", "Tiket baru"), reset))];
+      return [
+        title(say(`${usd(each * paidNow.length, 2)} collected${live ? "" : ", in practice"}.`, `${usd(each * paidNow.length, 2)} cair${live ? "" : ", versi latihan"}.`)),
+        p(live ? say("The contract checked the proofs and paid. This is all it learned:", "Kontraknya sudah ngecek buktinya dan bayar. Yang dia tahu cuma ini:")
+          : say("The proofs are real and were checked in your browser. This is all the contract would learn:", "Buktinya asli dan sudah dicek di browser. Yang bakal diketahui kontrak cuma ini:")),
+        el("dl", { className: "facts small" },
+          row(say("Sent to", "Dikirim ke"), live ? el("a", { href: `${SCAN}/address/${sentTo}`, target: "_blank", rel: "noopener noreferrer" }, short(sentTo)) : short(sentTo)),
+          row(say("Per ticket", "Per tiket"), usd(each, 2)),
+          ...(first ? [row(say("Used-ticket mark", "Tanda sudah dipakai"), short(first.nullifier))] : []),
+          row(say("Which ticket", "Tiket yang mana"), say(`One of ${status?.tickets}`, `Satu dari ${status?.tickets}`), "hidden")),
+        ...(links.length ? [el("div", { className: "actions" }, el("span", { className: "label" }, say("On BscScan", "Di BscScan")),
+          ...links.map((h, i) => tx(h, say(`payout ${i + 1}`, `pencairan ${i + 1}`))))] : []),
+        actions(button(say("Start over", "Ulang dari awal"), reset)),
+      ];
+    },
+  };
+
+  const TRACK: [Step[], string, string][] = [
+    [["choose"], "Choose", "Pilih"],
+    [["save", "check"], "Save file", "Simpan file"],
+    [["pay"], "Pay", "Bayar"],
+    [["wait"], "Seven days", "Tujuh hari"],
+    [["collect", "done"], "Collect", "Ambil"],
+  ];
+  let lastStep: Step = step;
+  function draw() {
+    const at = step === "done" ? TRACK.length : TRACK.findIndex((t) => t[0].includes(step));
+    $("track").replaceChildren(...TRACK.map(([, en, id], i) =>
+      el("li", { className: i < at ? "past" : i === at ? "now" : "", ...(i === at && { "aria-current": "step" }) }, say(en, id))));
+    if (!busy) {
+      if (lastStep !== step) chosen = chosenName = "";
+      lastStep = step;
+    }
+    root.classList.toggle("busy", Boolean(busy));
+    if (busy && root.children.length) {
+      const line = root.querySelector(".status")!;
+      line.textContent = busy;
+      line.className = "status";
+      root.querySelectorAll("button, input, textarea").forEach((b) => b.toggleAttribute("disabled", true));
+    } else root.replaceChildren(...views[step](), el("p", { className: problem ? "status bad" : "status", role: "status" }, problem || busy));
+    fan();
+    tick();
+  }
+
+  function fan() {
+    const count = Math.max(1, Math.min(5, keys.length || PACKS[pack]!));
+    const state = step === "done" ? "paid" : step === "wait" || step === "collect" ? "live" : keys.length ? "made" : "";
+    const box = $("fan");
+    if (box.dataset.key === `${count}${state}`) return;
+    box.dataset.key = `${count}${state}`;
+    box.className = `fan ${state}`;
+    box.replaceChildren(...Array.from({ length: count }, (_, i) => {
+      const card = el("div", { className: "card" }, el("span", {}, "Payung"), el("b", {}, "$100"), el("i", {}));
+      card.style.setProperty("--i", String(i - (count - 1) / 2));
+      return card;
+    }));
+  }
+
+  // -------------------------------------------------------------- papan langsung
+
+  let state: Board | null = null;
+  let boardTimer = 0;
+  async function board() {
+    clearTimeout(boardTimer);
+    if (!deployment || !open || !live) return;
+    try {
+      state = await (await import("./chain.ts")).getBoard();
+      $("board").classList.remove("off");
+    } catch (e) {
+      console.warn(e);
+      if (!state) $("board").classList.add("off");
+    }
+    drawBoard();
+    boardTimer = window.setTimeout(board, document.hidden ? 60_000 : 12_000);
+  }
+  const PHASE: Record<Batch["phase"], [string, string]> = {
+    sale: ["Selling now", "Lagi dijual"],
+    term: ["Seven days running", "Tujuh hari berjalan"],
+    ready: ["Waiting for an end price", "Nunggu harga akhir"],
+    settled: ["Finished", "Selesai"],
+    refunded: ["Refunded", "Uang dikembalikan"],
+    expired: ["Closed", "Ditutup"],
+  };
+  function drawBoard() {
+    const now = state?.batches[0];
+    const box = $("board");
+    if (!state) {
+      $("batch").replaceChildren(p(box.classList.contains("off")
+        ? say("The testnet could not be reached from here. Practice still works.", "Testnet nggak bisa dihubungi dari sini. Mode Latihan tetap jalan.")
+        : say("Reading the contract", "Baca kontraknya")));
+      return;
+    }
+    const dots = el("div", { className: "dots", role: "img", ariaLabel: say(`${now?.tickets ?? 0} of ${now?.max ?? 32} tickets sold`, `${now?.tickets ?? 0} dari ${now?.max ?? 32} tiket terjual`) },
+      ...Array.from({ length: now?.max ?? 32 }, (_, i) => el("i", { className: i < (now?.claimed ?? 0) ? "used" : i < (now?.tickets ?? 0) ? "sold" : "" })));
+    $("batch").replaceChildren(
+      el("div", { className: "row between" }, el("h3", {}, now ? say(`Batch ${now.id}`, `Rombongan ${now.id}`) : say("No batch yet", "Belum ada rombongan")),
+        el("span", { className: "label", id: "batch-phase" })),
+      dots,
+      p(now ? say(`${now.tickets} tickets, all identical. Nobody can tell which are yours.`, `${now.tickets} tiket, semuanya kembar. Nggak ada yang tahu mana punya lu.`) : say("Your purchase opens the first one.", "Pembelian lu yang membuka rombongan pertama."), "note"),
+      el("dl", { className: "facts small" },
+        row(say("Locked for payouts", "Dikunci buat ganti rugi"), usd(state.locked, 0)),
+        row(say("Held by the contract", "Dipegang kontrak"), usd(state.held, 0)),
+        row(say("Latest block", "Blok terakhir"), num(state.block))));
+    $("history").replaceChildren(...state.batches.slice(1).map((b) =>
+      el("li", {}, el("b", {}, String(b.id)), el("span", {}, say(...PHASE[b.phase])),
+        el("span", {}, say(`${b.tickets} tickets`, `${b.tickets} tiket`)),
+        el("strong", { className: b.payout ? "good" : "" }, b.phase === "settled" || b.phase === "expired" || b.phase === "refunded" ? usd(b.payout, 2) : "–"))));
+    tick();
+  }
+  function drawSaved() {
+    const list = saved.filter((s) => s.left.length);
+    $("saved-box").hidden = !live || !list.length;
+    $("saved").replaceChildren(...list.map((s) =>
+      el("button", { type: "button", className: "tile", onclick: async () => {
+        if (busy) return;
+        keys = s.keys;
+        ticket = s;
+        try {
+          mine = (await work("open", { keys })).commitments;
+        } catch {
+          mine = [];
+        }
+        resume();
+        root.scrollIntoView({ block: "center", behavior: "smooth" });
+      } }, el("span", {}, el("b", {}, say(`Batch ${s.batch}`, `Rombongan ${s.batch}`)),
+        el("small", {}, say(`${s.left.length} not collected`, `${s.left.length} belum diambil`))))));
+  }
+
+  /** Jam berjalan di sela pembacaan jaringan. */
+  function tick() {
+    const now = driver.now();
+    if (step === "wait" && status && (status.phase === "sale" || status.phase === "term")) {
+      const left = Math.max(0, status.until - now);
+      const box = document.getElementById("ring");
+      if (box) {
+        box.style.setProperty("--p", String(1 - left / (status.phase === "sale" ? 60 : 120)));
+        $("ring-time").textContent = seconds(left);
+      }
+      if (!left && live && !busy) void poll();
+    }
+    const top = state?.batches[0];
+    const label = document.getElementById("batch-phase");
+    if (top && label) {
+      const left = top.until - now;
+      label.textContent = (top.phase === "sale" || top.phase === "term") && left > 0 ? `${say(...PHASE[top.phase])}, ${seconds(left)}` : say(...PHASE[top.phase]);
+    }
+  }
+  setInterval(() => open && !document.hidden && tick(), 500);
+
+  async function choose(next: boolean) {
+    live = next;
+    document.documentElement.classList.toggle("live", live);
+    try {
+      driver = live ? await testnetDriver() : practiceDriver();
+    } catch (e) {
+      console.warn(e);
+      live = false;
+      driver = practiceDriver();
+    }
+    reset();
+    drawSaved();
+    if (live) void board();
+  }
+  if (deployment) segmented($("mode"), () => ["BSC Testnet", say("Practice", "Latihan")], (i) => void choose(i === 0));
+  else $("mode").hidden = true;
+
+  render(() => {
+    if (!busy) draw();
+    drawSaved();
+    if (live) drawBoard();
+  });
+  onWallet(() => {
+    // Akun berganti mengubah saran privasi dan tulisan tombol, tapi isian jangan hilang.
+    if (!busy && (step === "pay" || step === "collect")) draw();
+  });
+  let first = true;
+  return {
+    show(visible: boolean) {
+      open = visible;
+      if (!visible) return;
+      if (first && live) void choose(true);
+      else void board();
+      first = false;
+    },
+  };
+}
+

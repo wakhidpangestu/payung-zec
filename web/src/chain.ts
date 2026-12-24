@@ -1,0 +1,187 @@
+// Semua percakapan dengan kontrak di BSC Testnet. Dimuat hanya kalau dibutuhkan karena viem cukup besar.
+import {
+  createPublicClient, createWalletClient, custom, fallback, http, parseAbi, zeroAddress, encodeFunctionData,
+  type EIP1193Provider,
+} from "viem";
+import { bscTestnet } from "viem/chains";
+import { deployment, type Address } from "./deployment.ts";
+
+const ABI = parseAbi([
+  "struct Order { uint256[] commitments; uint256 maxPremium; uint64 expiresAt; address refundKey; }",
+  "struct Batch { uint8 state; uint64 openedAt; uint64 saleEndsAt; uint64 claimEndsAt; uint32 maxTickets; uint32 tickets; uint32 claimed; uint256 groupId; uint256 premium; uint256 startPrice; uint256 endPrice; uint256 payout; }",
+  "struct SemaphoreProof { uint256 merkleTreeDepth; uint256 merkleTreeRoot; uint256 nullifier; uint256 message; uint256 scope; uint256[8] points; }",
+  "function buy(Order order) returns (uint256 id)",
+  "function finish(uint256 id, uint256 endPrice)",
+  "function claim(uint256 id, address to, address relayer, uint256 fee, SemaphoreProof proof)",
+  "function getBatch(uint256 id) view returns (Batch)",
+  "function getCommitments(uint256 id) view returns (uint256[])",
+  "function batchCount() view returns (uint256)",
+  "function reserved() view returns (uint256)",
+  "function owed() view returns (uint256)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function ticketUsed(uint256 id, uint256 nullifier) view returns (bool)",
+  "error WrongState()", "error TooEarly()", "error TooLate()", "error BadTerms()", "error BadPack()",
+  "error PremiumTooHigh()", "error SoldOut()", "error NotEnoughReserve()", "error SalesArePaused()", "error BadSignature()",
+  "error WrongProofTarget()", "error TicketAlreadyUsed()", "error InvalidProof()", "error NothingToPay()",
+  "error OrderAlreadyUsed()", "error Locked()", "error PriceNotSet()",
+]);
+const MULTI = parseAbi([
+  "struct Call { address target; bool allowFailure; bytes callData; }",
+  "struct Result { bool success; bytes returnData; }",
+  "function aggregate3(Call[] calls) payable returns (Result[])",
+]);
+const MULTICALL: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
+
+export const PREMIUM = 2_190_000_000_000_000_000n; // sama dengan TestnetDesk.PREMIUM
+export const START_PRICE = 72_830_000_000n; // sama dengan TestnetDesk.START_PRICE
+export const TERM = 120; // detik, versi testnet dari 7 hari
+
+const d = deployment!;
+const urls = d.rpc ? [d.rpc] : ["https://bsc-testnet-rpc.publicnode.com", "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org"];
+const client = createPublicClient({
+  chain: bscTestnet,
+  batch: { multicall: true },
+  transport: fallback(urls.map((u) => http(u, { timeout: 12_000, retryCount: 1 }))),
+  pollingInterval: 1500,
+});
+const pool = { address: d.contracts.PayungPool.address, abi: ABI } as const;
+const desk = { address: d.contracts.TestnetDesk.address, abi: ABI } as const;
+
+export type Phase = "sale" | "term" | "ready" | "settled" | "refunded" | "expired";
+export interface Batch {
+  id: number;
+  phase: Phase;
+  until: number; // detik Unix saat tahap ini berakhir
+  tickets: number;
+  claimed: number;
+  max: number;
+  startPrice: number;
+  endPrice: number;
+  payout: number;
+  payoutRaw: bigint;
+}
+
+let ahead = 0; // selisih jam jaringan dengan jam perangkat
+export const chainNow = () => Date.now() / 1000 + ahead;
+
+async function syncClock() {
+  const { timestamp } = await client.getBlock();
+  const gap = Number(timestamp) - Date.now() / 1000;
+  // Blok selalu sedikit tertinggal. Selisih kecil diabaikan.
+  ahead = Math.abs(gap) > 4 ? gap : 0;
+}
+
+type Raw = { state: number; saleEndsAt: bigint; claimEndsAt: bigint; maxTickets: number; tickets: number; claimed: number; startPrice: bigint; endPrice: bigint; payout: bigint };
+function shape(id: number, b: Raw): Batch {
+  const now = chainNow();
+  const sale = Number(b.saleEndsAt);
+  const claim = Number(b.claimEndsAt);
+  const phase: Phase =
+    b.state === 3 || b.state === 4 ? (now > claim ? "expired" : b.state === 3 ? "settled" : "refunded")
+    : now < sale ? "sale" : now < sale + TERM ? "term" : "ready";
+  return {
+    id, phase, tickets: b.tickets, claimed: b.claimed, max: b.maxTickets,
+    until: phase === "sale" ? sale : phase === "term" ? sale + TERM : claim,
+    startPrice: Number(b.startPrice) / 1e8, endPrice: Number(b.endPrice) / 1e8,
+    payout: Number(b.payout) / 1e18, payoutRaw: b.payout,
+  };
+}
+
+export const getBatch = async (id: number) => {
+  await syncClock();
+  return shape(id, await client.readContract({ ...pool, functionName: "getBatch", args: [BigInt(id)] }));
+};
+export const getMembers = async (id: number) =>
+  (await client.readContract({ ...pool, functionName: "getCommitments", args: [BigInt(id)] })).map(String);
+
+export interface Board {
+  batches: Batch[]; // terbaru dulu
+  total: number;
+  locked: number;
+  held: number;
+  block: number;
+}
+export async function getBoard(count = 6): Promise<Board> {
+  const [, block, total, locked, held] = await Promise.all([
+    syncClock(),
+    client.getBlockNumber({ cacheTime: 0 }),
+    client.readContract({ ...pool, functionName: "batchCount" }),
+    client.readContract({ ...pool, functionName: "reserved" }),
+    client.readContract({ address: d.contracts.TestUSDT.address, abi: ABI, functionName: "balanceOf", args: [pool.address] }),
+  ]);
+  const ids = Array.from({ length: Math.min(count, Number(total)) }, (_, i) => Number(total) - i);
+  const raw = await Promise.all(ids.map((id) => client.readContract({ ...pool, functionName: "getBatch", args: [BigInt(id)] })));
+  return { batches: raw.map((b, i) => shape(ids[i]!, b)), total: Number(total), locked: Number(locked) / 1e18, held: Number(held) / 1e18, block: Number(block) };
+}
+
+/** Cari rombongan yang memuat kode publik ini, dari yang terbaru. */
+export async function findBatch(commitment: string): Promise<number | null> {
+  const total = Number(await client.readContract({ ...pool, functionName: "batchCount" }));
+  for (let top = total; top > Math.max(0, total - 300); top -= 10) {
+    const ids = Array.from({ length: Math.min(10, top) }, (_, i) => top - i);
+    const lists = await Promise.all(ids.map(getMembers));
+    const at = lists.findIndex((l) => l.includes(commitment));
+    if (at >= 0) return ids[at]!;
+  }
+  return null;
+}
+
+export const isUsed = (id: number, nullifier: string) =>
+  client.readContract({ ...pool, functionName: "ticketUsed", args: [BigInt(id), BigInt(nullifier)] });
+export const gasBalance = async (address: Address) => Number(await client.getBalance({ address })) / 1e18;
+export const testMoney = async (address: Address) =>
+  Number(await client.readContract({ address: d.contracts.TestUSDT.address, abi: ABI, functionName: "balanceOf", args: [address] })) / 1e18;
+
+// ---------------------------------------------------------------- transaksi
+
+export interface Signer {
+  address: Address;
+  provider: EIP1193Provider;
+}
+type Told = (stage: "sign" | "mine", hash?: Address) => void;
+
+async function send(signer: Signer, call: Record<string, unknown>, told: Told): Promise<Address> {
+  const wallet = createWalletClient({ account: signer.address, chain: bscTestnet, transport: custom(signer.provider) });
+  const { request } = await client.simulateContract({ ...call, account: signer.address } as never);
+  told("sign");
+  const hash = await wallet.writeContract(request as never);
+  told("mine", hash);
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 });
+  if (receipt.status !== "success") throw new Error("reverted");
+  return hash;
+}
+
+export async function buy(signer: Signer, commitments: string[], told: Told) {
+  const order = {
+    commitments: commitments.map(BigInt),
+    maxPremium: PREMIUM,
+    expiresAt: BigInt(Math.floor(chainNow()) + 3600),
+    refundKey: signer.address,
+  };
+  const tx = await send(signer, { ...desk, functionName: "buy", args: [order] }, told);
+  const batch = await findBatch(commitments[0]!);
+  if (!batch) throw new Error("rombongan tidak ketemu");
+  return { tx, batch };
+}
+
+/** `ratio` adalah harga akhir dibagi harga awal. Di testnet siapa pun boleh memilihnya. */
+export const finish = (signer: Signer, id: number, ratio: number, told: Told) =>
+  send(signer, { ...desk, functionName: "finish", args: [BigInt(id), (START_PRICE * BigInt(Math.round(ratio * 1e6))) / 1_000_000n] }, told);
+
+export interface Proof {
+  depth: number;
+  root: string;
+  nullifier: string;
+  message: string;
+  scope: string;
+  points: string[];
+}
+export async function claim(signer: Signer, id: number, to: Address, proofs: Proof[], told: Told) {
+  const args = proofs.map((p) => [BigInt(id), to, zeroAddress, 0n, {
+    merkleTreeDepth: BigInt(p.depth), merkleTreeRoot: BigInt(p.root), nullifier: BigInt(p.nullifier),
+    message: BigInt(p.message), scope: BigInt(p.scope), points: p.points.map(BigInt),
+  }] as never);
+  if (args.length === 1) return send(signer, { ...pool, functionName: "claim", args: args[0]! }, told);
+  const calls = args.map((a) => ({ target: pool.address, allowFailure: false, callData: encodeFunctionData({ abi: ABI, functionName: "claim", args: a }) }));
+  return send(signer, { address: MULTICALL, abi: MULTI, functionName: "aggregate3", args: [calls] }, told);
+}

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Payung ZEC</title>
+<meta name="claude:search" content="Payung ZEC, a prototype of weekly price protection for ZEC holders. Drag to choose tickets and a price drop, watch a 3D umbrella stop the rain and open into its parts, replay real ZEC weeks, connect a BNB Chain or Zcash wallet, and buy and collect a ticket on BSC Testnet with a real zero-knowledge proof made in the browser. Includes the audit and the docs. Dark glass interface, English and Indonesian. No real money.">
+<meta name="description" content="Weekly price protection for ZEC with private payouts. Running on BSC Testnet with test money.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07080a">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="./favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="preload" href="/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<a class="skip" href="#how"><span lang="en">Skip to how it works</span><span lang="id">Langsung ke cara kerja</span></a>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="edge top" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="edge bottom" aria-hidden="true"><i></i><i></i></div>
+
+<header class="bar">
+  <a class="brand" href="#home" aria-label="Payung ZEC"><img src="./logo.svg" alt="" width="40" height="40">Payung</a>
+  <nav class="glass links" aria-label="Main">
+    <a href="#how"><span lang="en">How it works</span><span lang="id">Cara kerja</span></a>
+    <a href="#seen"><span lang="en">Privacy</span><span lang="id">Privasi</span></a>
+    <a href="#audit"><span lang="en">Audit</span><span lang="id">Audit</span></a>
+    <a href="#/docs"><span lang="en">Docs</span><span lang="id">Dokumen</span></a>
+  </nav>
+  <div class="right">
+    <button class="pill glass lang" type="button" data-lang><span lang="en" aria-label="Ganti ke bahasa Indonesia">ID</span><span lang="id" aria-label="Switch to English">EN</span></button>
+    <button class="pill glass chip" type="button" data-wallet></button>
+    <a class="pill white wide to-app" href="#/app"><span lang="en">Open the app</span><span lang="id">Buka aplikasi</span></a>
+  </div>
+</header>
+
+<main id="landing">
+<section id="home" class="hero" data-scene="home">
+  <div class="wrap">
+    <div class="intro">
+      <h1><span lang="en"><b>An umbrella</b> <b>for your ZEC.</b></span><span lang="id"><b>Payung buat</b> <b>ZEC lu.</b></span></h1>
+      <p class="lead"><span lang="en">If ZEC ends the week more than 20% down, each $100 ticket pays you up to $30.</span><span lang="id">Kalau ZEC turun lebih dari 20% dalam seminggu, tiap tiket $100 cair sampai $30.</span></p>
+    </div>
+    <div class="glass panel" id="slider">
+      <div class="row between">
+        <span class="label" id="pack-label"><span lang="en">Protect</span><span lang="id">Lindungi</span></span>
+        <div class="seg" id="pack" role="radiogroup" aria-labelledby="pack-label"></div>
+      </div>
+      <div class="drop">
+        <label class="row between" for="drop"><span class="label"><span lang="en">If ZEC ends the week at</span><span lang="id">Kalau di akhir minggu ZEC</span></span><output id="drop-out" for="drop"></output></label>
+        <input class="range" id="drop" type="range" min="-60" max="20" step="1" value="-35">
+        <div class="scale" aria-hidden="true"><span style="left:0">−60%</span><span style="left:50%" class="mark"><span lang="en">pays below −20%</span><span lang="id">cair di bawah −20%</span></span><span style="left:100%">+20%</span></div>
+      </div>
+      <dl class="figures">
+        <div><dt><span lang="en">You pay today</span><span lang="id">Lu bayar sekarang</span></dt><dd id="pay"></dd></div>
+        <div><dt><span lang="en">You get back</span><span lang="id">Lu dapat</span></dt><dd id="get"></dd></div>
+      </dl>
+      <p class="note" id="pay-note"></p>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="how" data-scene="how">
+  <div class="pin wrap">
+    <div class="count" aria-hidden="true"><span class="small"><span lang="en">Day</span><span lang="id">Hari</span></span><span id="day">0</span></div>
+    <div>
+      <h2><span lang="en">One week, one price, one payout.</span><span lang="id">Satu minggu, satu harga, satu kali cair.</span></h2>
+      <ol class="steps" id="steps">
+        <li><h3><span lang="en">Buy with shielded ZEC</span><span lang="id">Beli pakai ZEC privat</span></h3><p><span lang="en">Your ZEC is swapped to digital dollars (USDT) and becomes tickets. Every ticket is the same $100 size, so none stands out.</span><span lang="id">ZEC lu ditukar ke dolar digital (USDT) lalu jadi tiket. Semua tiket sama, $100, jadi nggak ada yang mencolok.</span></p></li>
+        <li><h3><span lang="en">Everyone starts together</span><span lang="id">Semua mulai bareng</span></h3><p><span lang="en">Tickets are sold for up to 24 hours, then one starting price is set for the whole batch.</span><span lang="id">Tiket dijual paling lama 24 jam, lalu satu harga awal berlaku buat semua orang.</span></p></li>
+        <li><h3><span lang="en">Only day 7 counts</span><span lang="id">Yang dihitung cuma hari ke-7</span></h3><p><span lang="en">If ZEC crashes on day 3 and recovers by day 7, the ticket pays nothing.</span><span lang="id">Kalau ZEC jatuh di hari ke-3 tapi balik lagi di hari ke-7, tiketnya nggak cair.</span></p></li>
+        <li><h3><span lang="en">Collect to a new address</span><span lang="id">Ambil ke alamat baru</span></h3><p><span lang="en">You have 30 days. Your browser proves you hold a ticket without showing which one. After that the money goes back to the pool.</span><span lang="id">Waktunya 30 hari. Browser lu membuktikan lu punya tiket tanpa nunjukin yang mana. Lewat dari itu, uangnya balik ke penyedia dana.</span></p></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="inside" class="inside" data-scene="inside">
+  <div class="pin wrap">
+    <h2 class="visually-hidden"><span lang="en">What holds it up</span><span lang="id">Yang menahannya</span></h2>
+    <ol class="parts" id="parts">
+      <li><h3><span lang="en">The canopy is the price rule.</span><span lang="id">Kainnya aturan harga.</span></h3><p><span lang="en">Day 7 is measured by the middle of five Pyth prices, twelve minutes apart. One strange price can’t decide anything, and neither can we.</span><span lang="id">Hari ke-7 diukur dari harga tengah lima catatan Pyth, tiap dua belas menit. Satu harga aneh nggak bisa menentukan apa-apa. Kami juga nggak.</span></p></li>
+      <li><h3><span lang="en">The ribs are locked money.</span><span lang="id">Rangkanya uang terkunci.</span></h3><p><span lang="en">Before a ticket is sold, its full $30 is set aside in the contract. The owner can’t withdraw it, pause it or change the rules halfway.</span><span lang="id">Sebelum satu tiket dijual, $30 penuh sudah disisihkan di kontrak. Pemilik nggak bisa narik, menahan, atau mengubah aturannya di tengah jalan.</span></p></li>
+      <li><h3><span lang="en">The handle is your key.</span><span lang="id">Gagangnya kunci lu.</span></h3><p><span lang="en">A secret code made in your browser. It proves you hold one of the tickets, and that is all it says.</span><span lang="id">Kode rahasia yang dibuat di browser lu. Dia membuktikan lu punya salah satu tiket, dan cuma itu yang dia bilang.</span></p></li>
+    </ol>
+  </div>
+</section>
+
+<section id="seen" class="seen" data-scene="quiet">
+  <div class="wrap">
+    <div class="head">
+      <h2><span lang="en">See what others see.</span><span lang="id">Lihat dari mata orang lain.</span></h2>
+      <div class="seg" id="viewer" role="radiogroup" aria-label="Viewer"></div>
+    </div>
+    <dl class="facts" id="facts" aria-live="polite"></dl>
+    <p class="note"><span lang="en">Your ZEC address stays out of sight only if you pay from a shielded one. In a small batch, guessing is easier. With only three buyers, anyone has a one in three chance.</span><span lang="id">Alamat ZEC lu nggak kelihatan cuma kalau bayarnya dari alamat privat. Kalau pembelinya sedikit, lebih gampang ditebak. Dengan tiga pembeli, tebakan asal pun benar satu dari tiga.</span></p>
+  </div>
+</section>
+
+<section id="storm" class="storm" data-scene="storm">
+  <div class="wrap">
+    <div class="head">
+      <div><h2><span lang="en">Replay a real week.</span><span lang="id">Putar ulang minggu asli.</span></h2>
+      <p class="lead"><span lang="en">Simulation with real ZEC closing prices. Nobody bought these tickets.</span><span lang="id">Simulasi pakai harga penutupan ZEC yang asli. Tiketnya nggak pernah dijual beneran.</span></p></div>
+      <div class="seg" id="preset" role="radiogroup" aria-label="Week"></div>
+    </div>
+    <div class="lab">
+      <div class="glass chart">
+        <div class="row between"><strong id="week-name"></strong><button class="pill glass" id="play" type="button"></button></div>
+        <svg id="plot" role="img"></svg>
+        <label class="label" for="start"><span lang="en">Drag to pick any week of the past year</span><span lang="id">Geser buat pilih minggu mana pun setahun terakhir</span></label>
+        <input class="range" id="start" type="range" min="0" step="1">
+      </div>
+      <div class="result">
+        <h3><span lang="en">What $100 of ZEC became</span><span lang="id">ZEC $100 jadi berapa</span></h3>
+        <div id="bars" class="bars" aria-live="polite"></div>
+        <p class="note" id="verdict"></p>
+      </div>
+    </div>
+    <p class="year" id="year"></p>
+  </div>
+</section>
+
+<section id="onchain" class="onchain" data-scene="off">
+  <div class="wrap">
+    <div class="head">
+      <div><h2><span lang="en">Read it on the chain.</span><span lang="id">Cek langsung di jaringan.</span></h2>
+      <p class="lead" id="chain-lead"></p></div>
+      <a class="pill white" href="#/app"><span lang="en">Try a full round</span><span lang="id">Coba satu putaran</span></a>
+    </div>
+    <dl class="numbers" id="numbers"></dl>
+    <ul class="contracts" id="contracts"></ul>
+  </div>
+</section>
+
+<section id="audit" class="audit" data-scene="off">
+  <div class="wrap">
+    <div class="head">
+      <div><h2><span lang="en">We tried to break it.</span><span lang="id">Kami coba rusak sendiri.</span></h2>
+      <p class="lead"><span lang="en">Our own review, not an outside audit. Every dot is an automated test that passes.</span><span lang="id">Ini pemeriksaan kami sendiri, bukan audit pihak luar. Tiap titik satu tes otomatis yang lulus.</span></p></div>
+      <a class="pill glass" href="#/docs/security"><span lang="en">Read the full report</span><span lang="id">Baca laporan lengkap</span></a>
+    </div>
+    <div class="proofs">
+      <div>
+        <div class="tests" id="tests" aria-hidden="true"></div>
+        <p class="test-name" id="test-name" aria-hidden="true"></p>
+        <details><summary><span lang="en">List all <span data-tests></span> tests</span><span lang="id">Lihat semua <span data-tests></span> tes</span></summary><ul class="test-list" id="test-list" lang="x"></ul></details>
+      </div>
+      <ol class="found">
+        <li><h3><span lang="en">Paying too much could buy tickets you never asked for</span><span lang="id">Kelebihan bayar bisa jadi tiket yang nggak lu minta</span></h3><p><span lang="en">Anyone could turn the leftover into tickets in the next batch. Now one order becomes tickets once, and the rest can only go back to you.</span><span lang="id">Siapa pun bisa mengubah sisanya jadi tiket di rombongan berikutnya. Sekarang satu pesanan cuma bisa jadi tiket sekali, dan sisanya cuma bisa balik ke lu.</span></p></li>
+        <li><h3><span lang="en">Three days to send the final price was too short</span><span lang="id">Tiga hari buat kirim harga akhir itu kependekan</span></h3><p><span lang="en">If nobody sent it, holders lost their payout. It is seven days now, and anyone may send it.</span><span lang="id">Kalau nggak ada yang kirim, pemegang tiket kehilangan ganti ruginya. Sekarang tujuh hari, dan siapa pun boleh kirim.</span></p></li>
+        <li><h3><span lang="en">Collecting depended on an outside log service</span><span lang="id">Pengambilan bergantung layanan pencatat luar</span></h3><p><span lang="en">The public codes are now stored in the contract, so any node is enough to collect.</span><span lang="id">Kode publiknya sekarang disimpan di kontrak, jadi satu node mana pun sudah cukup buat ambil uang.</span></p></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="limits" class="limits" data-scene="quiet">
+  <div class="wrap">
+    <h2><span lang="en">What it can’t do.</span><span lang="id">Yang belum bisa.</span></h2>
+    <div class="stack">
+      <article class="glass"><h3><span lang="en">Test money only</span><span lang="id">Baru uang mainan</span></h3><p><span lang="en">Everything here runs on BSC Testnet with pretend dollars and a pretend price. Paying with real ZEC has not been tried, and no outside firm has audited the contracts.</span><span lang="id">Semua di sini jalan di BSC Testnet pakai dolar dan harga mainan. Bayar pakai ZEC asli belum pernah dicoba, dan kontraknya belum diaudit pihak luar.</span></p></article>
+      <article class="glass"><h3><span lang="en">Your gas can give you away</span><span lang="id">Gas bisa membocorkan lu</span></h3><p><span lang="en">Whoever sends the payout transaction is public. Collect from a different account than the one that bought, until someone runs a relayer that sends it for you.</span><span lang="id">Pengirim transaksi pencairan kelihatan umum. Ambil dari akun yang beda dengan yang beli, sampai ada pengantar yang mengirimkannya buat lu.</span></p></article>
+      <article class="glass"><h3><span lang="en">Protection has a ceiling</span><span lang="id">Perlindungannya ada batas atas</span></h3><p><span lang="en">You carry the first 20% yourself. A ticket stops growing at $30, which is a 50% fall. The full amount is locked in the contract before a ticket is sold.</span><span lang="id">Turun 20% pertama lu tanggung sendiri. Tiket mentok di $30, yaitu waktu turun 50%. Uangnya sudah dikunci penuh di kontrak sebelum tiket dijual.</span></p></article>
+      <article class="glass"><h3><span lang="en">Lose the file, lose the money</span><span lang="id">File hilang, uang hilang</span></h3><p><span lang="en">Nobody can restore your ticket codes, including us. That is the price of nobody knowing which ticket is yours.</span><span lang="id">Nggak ada yang bisa balikin kode tiket lu, termasuk kami. Itu harga dari nggak ada yang tahu tiket mana punya lu.</span></p></article>
+      <article class="glass"><h3><span lang="en">It needs a final price</span><span lang="id">Butuh harga akhir</span></h3><p><span lang="en">If nobody submits the day 7 price within seven days, everyone only gets back what they paid for the ticket, even after a crash.</span><span lang="id">Kalau harga hari ke-7 nggak dikirim dalam tujuh hari, semua orang cuma dapat balik harga tiketnya, walaupun ZEC jatuh.</span></p></article>
+    </div>
+  </div>
+</section>
+
+<section id="end" class="end" data-scene="end">
+  <div class="wrap">
+    <h2><span lang="en">Open it before it rains.</span><span lang="id">Buka sebelum hujan.</span></h2>
+    <div class="actions"><a class="pill white" href="#/app"><span lang="en">Open the app</span><span lang="id">Buka aplikasi</span></a><a class="pill glass" href="#/docs"><span lang="en">Read the docs</span><span lang="id">Baca dokumen</span></a></div>
+  </div>
+</section>
+</main>
+
+<main id="app" class="app" hidden>
+  <div class="wrap">
+    <div class="head">
+      <div><h1 class="page"><span lang="en">Your umbrella.</span><span lang="id">Payung lu.</span></h1></div>
+      <div class="seg" id="mode" role="radiogroup" aria-label="Mode"></div>
+    </div>
+    <ol class="track" id="track"></ol>
+    <div class="bench"><div class="fan" id="fan" aria-hidden="true"></div><div class="glass work" id="work" tabindex="-1"></div></div>
+    <section class="saved" id="saved-box" hidden><h3><span lang="en">Tickets in this browser</span><span lang="id">Tiket di browser ini</span></h3><div class="tiles" id="saved"></div></section>
+    <section class="board" id="board">
+      <div class="glass batch" id="batch" aria-live="off"></div>
+      <div><h3><span lang="en">Earlier batches</span><span lang="id">Rombongan sebelumnya</span></h3><ol class="history" id="history"></ol></div>
+    </section>
+  </div>
+</main>
+
+<main id="docs" class="docs" hidden></main>
+
+<footer class="wrap">
+  <p><span lang="en">Payung ZEC is a hackathon prototype. No real money moves here.</span><span lang="id">Payung ZEC masih prototipe hackathon. Nggak ada uang asli yang bergerak di sini.</span></p>
+  <p id="source"></p>
+</footer>
+
+<nav class="dock" aria-label="Quick">
+  <div class="glass seg" id="dock"></div>
+  <button class="glass round" type="button" data-lang><span lang="en" aria-label="Ganti ke bahasa Indonesia">ID</span><span lang="id" aria-label="Switch to English">EN</span></button>
+</nav>
+
+<dialog id="wallet" class="glass sheet" aria-labelledby="wallet-title"></dialog>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

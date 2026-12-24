@@ -1,0 +1,26 @@
+[profile.default]
+src = "src"
+test = "test"
+libs = ["lib", "node_modules"]
+solc = "0.8.28"
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+ffi = true # tes membuat bukti Semaphore asli lewat script-ffi/prove.cjs
+fs_permissions = []
+remappings = [
+  "forge-std/=lib/forge-std/src/",
+  "@openzeppelin/=node_modules/@openzeppelin/",
+  "@semaphore-protocol/=node_modules/@semaphore-protocol/",
+  "@zk-kit/=node_modules/@zk-kit/",
+  "@pythnetwork/=node_modules/@pythnetwork/",
+  "poseidon-solidity/=node_modules/poseidon-solidity/"
+]
+
+[fuzz]
+runs = 512
+
+[invariant]
+runs = 128
+depth = 100
+fail_on_revert = true

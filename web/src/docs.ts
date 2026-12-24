@@ -1,0 +1,150 @@
+// Dokumen untuk pengguna dan juri, dua bahasa. HTML di sini ditulis sendiri, bukan dari luar.
+import { deployment, SCAN, sourceLink } from "./deployment.ts";
+import { total } from "./audit.ts";
+import { $, el, render, say } from "./ui.ts";
+
+const at = (name: keyof NonNullable<typeof deployment>["contracts"]) => {
+  const c = deployment?.contracts[name];
+  return c ? `<a href="${sourceLink(name)}" target="_blank" rel="noopener noreferrer"><code>${c.address}</code></a>` : say("not installed yet", "belum dipasang");
+};
+
+const tx = (hash: string | undefined, label: string) =>
+  hash ? `<li><a href="${SCAN}/tx/${hash}" target="_blank" rel="noopener noreferrer">${label}</a></li>` : "";
+/** Putaran percobaan pertama waktu kontrak dipasang, tiap langkah bisa dibuka di BscScan. */
+const firstRound = () => {
+  const r = deployment?.round;
+  if (!r?.finish) return "";
+  const each = Number(r.payout).toFixed(2);
+  const list = [
+    ...(r.buys ?? []).map((h, i) => tx(h, say(`Purchase ${i + 1}, five tickets`, `Pembelian ${i + 1}, lima tiket`))),
+    tx(r.finish, say("End price and payout", "Harga akhir dan ganti rugi")),
+    ...(r.claims ?? []).map((c, i) => tx(c.tx, say(`Payout ${i + 1}, to a brand-new address`, `Pencairan ${i + 1}, ke alamat yang baru dibuat`))),
+  ].join("");
+  return `<h3>${say("The first full round", "Putaran penuh pertama")}</h3><p>${say(
+    `Run on the day the contracts were installed. Each ticket paid $${each} in test dollars.`,
+    `Dijalankan di hari kontraknya dipasang. Tiap tiket cair $${each.replace(".", ",")} dolar mainan.`)}</p><ul>${list}</ul>`;
+};
+
+const DOCS: { id: string; name: [string, string]; body: () => string }[] = [
+  {
+    id: "start", name: ["What Payung is", "Payung itu apa"],
+    body: () => say(
+      `<p>Payung is weekly price protection for people who hold ZEC. You pay a small fixed price today. If ZEC ends the week more than 20% down, each ticket pays you. If not, the price of the ticket is gone.</p>
+       <p>Buying protection usually tells the world how much you hold. Payung keeps the purchase and the payout apart, so nobody can match the two.</p>
+       <p>It is a prototype for the BNB Chain privacy hackathon. It runs on BSC Testnet with test dollars and a test price.</p>`,
+      `<p>Payung itu perlindungan harga mingguan buat pemegang ZEC. Lu bayar harga tetap yang kecil hari ini. Kalau di akhir minggu ZEC turun lebih dari 20%, tiap tiket cair. Kalau nggak, harga tiketnya hangus.</p>
+       <p>Biasanya beli perlindungan itu ngasih tahu semua orang berapa banyak yang lu punya. Payung memisahkan pembelian dari pencairan, jadi nggak ada yang bisa mencocokkan keduanya.</p>
+       <p>Ini prototipe buat hackathon privasi BNB Chain. Jalannya di BSC Testnet pakai dolar dan harga mainan.</p>`),
+  },
+  {
+    id: "ticket", name: ["What a ticket pays", "Berapa cairnya"],
+    body: () => say(
+      `<p>Every ticket is the same: it covers $100 of ZEC for seven days. You can buy 1, 5 or 10 at once.</p>
+       <pre>payout = min($30, max($0, $80 − $100 × end price ÷ start price))</pre>
+       <table><tr><th>ZEC after 7 days</th><th>One ticket pays</th></tr><tr><td>−10%</td><td>$0</td></tr><tr><td>−20%</td><td>$0</td></tr><tr><td>−35%</td><td>$15</td></tr><tr><td>−50% or worse</td><td>$30</td></tr></table>
+       <p>Only the price on day 7 counts. A crash on day 3 that recovers pays nothing.</p>
+       <p>The price of a ticket is a Black-Scholes put spread between −20% and −50%, using the highest of the 30-day, the 90-day and an 80% volatility, plus a 25% margin. On 24 December 2026 that was $2.19.</p>`,
+      `<p>Semua tiket sama: melindungi ZEC senilai $100 selama tujuh hari. Sekali beli bisa 1, 5, atau 10.</p>
+       <pre>cair = min($30, max($0, $80 − $100 × harga akhir ÷ harga awal))</pre>
+       <table><tr><th>ZEC setelah 7 hari</th><th>Satu tiket cair</th></tr><tr><td>−10%</td><td>$0</td></tr><tr><td>−20%</td><td>$0</td></tr><tr><td>−35%</td><td>$15</td></tr><tr><td>−50% atau lebih parah</td><td>$30</td></tr></table>
+       <p>Yang dihitung cuma harga hari ke-7. Jatuh di hari ke-3 lalu balik lagi berarti nggak cair.</p>
+       <p>Harga tiketnya pakai rumus Black-Scholes buat selisih put −20% dan −50%, dengan volatilitas tertinggi dari 30 hari, 90 hari, dan 80%, ditambah margin 25%. Per 24 Desember 2026 hasilnya $2,19.</p>`),
+  },
+  {
+    id: "round", name: ["One round, step by step", "Satu putaran, langkah demi langkah"],
+    body: () => say(
+      `<ol><li><b>Codes.</b> Your browser makes one secret code per ticket and a public code from each. You save the secret ones in a file.</li>
+       <li><b>Sale.</b> A batch sells for at most 24 hours. The contract accepts tickets only while it holds twice what it could owe.</li>
+       <li><b>Start.</b> One start price is set for the whole batch. If ZEC moved more than 10% during the sale, everyone gets their money back instead.</li>
+       <li><b>Day 7.</b> Anyone can send the signed prices. The contract works out the payout.</li>
+       <li><b>Collect.</b> For 30 days you can prove you hold a ticket and name any address to receive the money.</li></ol>
+       <p>On testnet the sale takes one minute and the seven days take two, and whoever finishes a batch picks the end price. The mainnet contract refuses any schedule other than one hour minimum and seven days.</p>`,
+      `<ol><li><b>Kode.</b> Browser lu bikin satu kode rahasia per tiket, plus kode publik dari masing-masing. Yang rahasia lu simpan di file.</li>
+       <li><b>Penjualan.</b> Satu rombongan dijual paling lama 24 jam. Kontrak cuma menerima tiket selama dia pegang dua kali lipat dari yang mungkin harus dibayar.</li>
+       <li><b>Mulai.</b> Satu harga awal berlaku buat satu rombongan. Kalau ZEC bergerak lebih dari 10% selama penjualan, semua uang dikembalikan.</li>
+       <li><b>Hari ke-7.</b> Siapa pun boleh mengirim harga yang sudah ditandatangani. Kontrak menghitung ganti ruginya.</li>
+       <li><b>Ambil.</b> Selama 30 hari lu bisa membuktikan punya tiket dan menyebut alamat mana pun sebagai penerima.</li></ol>
+       <p>Di testnet, penjualannya satu menit dan tujuh harinya dua menit, dan yang menyelesaikan rombongan boleh pilih harga akhirnya. Kontrak jaringan utama menolak jadwal selain minimal satu jam dan tujuh hari.</p>`),
+  },
+  {
+    id: "privacy", name: ["What stays private", "Apa yang tetap rahasia"],
+    body: () => say(
+      `<p>Payung uses <a href="https://semaphore.pse.dev" target="_blank" rel="noopener noreferrer">Semaphore</a>, a zero-knowledge membership proof. The contract learns that the sender holds one of the batch’s tickets and that this ticket was not used before. It does not learn which one.</p>
+       <h3>Public</h3><ul><li>How many tickets were bought in one purchase, and when.</li><li>The address that receives a payout and the account that pays its gas.</li><li>How many tickets were sold and collected.</li></ul>
+       <h3>Not public</h3><ul><li>Which purchase a payout belongs to.</li><li>Your ZEC address, if you pay from a shielded one.</li></ul>
+       <h3>What weakens it</h3><ul><li>Small batches. With three buyers, a random guess is right one time in three.</li><li>Collecting to, or paying gas from, an address already tied to you.</li><li>Collecting ten tickets in one transaction, which shows they share an owner.</li></ul>`,
+      `<p>Payung pakai <a href="https://semaphore.pse.dev" target="_blank" rel="noopener noreferrer">Semaphore</a>, bukti keanggotaan tanpa membuka identitas. Kontrak tahu pengirimnya punya salah satu tiket di rombongan itu dan tiketnya belum pernah dipakai. Dia nggak tahu yang mana.</p>
+       <h3>Kelihatan umum</h3><ul><li>Berapa tiket dalam satu pembelian, dan kapan.</li><li>Alamat penerima uang dan akun yang bayar gasnya.</li><li>Jumlah tiket yang terjual dan sudah diambil.</li></ul>
+       <h3>Nggak kelihatan</h3><ul><li>Pencairan itu berasal dari pembelian yang mana.</li><li>Alamat ZEC lu, kalau bayarnya dari alamat privat.</li></ul>
+       <h3>Yang bikin lemah</h3><ul><li>Rombongan kecil. Dengan tiga pembeli, tebakan asal pun benar satu dari tiga.</li><li>Mengambil ke alamat, atau bayar gas dari akun, yang sudah nyambung ke lu.</li><li>Mengambil sepuluh tiket dalam satu transaksi, karena kelihatan pemiliknya sama.</li></ul>`),
+  },
+  {
+    id: "contracts", name: ["Contracts and addresses", "Kontrak dan alamat"],
+    body: () => {
+      const rows = (["PayungPool", "TestnetDesk", "Semaphore", "SemaphoreVerifier", "TestUSDT", "TestnetPriceSource"] as const).map((n) => `<tr><td>${n}</td><td>${at(n)}</td></tr>`).join("");
+      return say(
+        `<p>BSC Testnet, chain 97. Every address opens its verified source code.</p><table class="wide-table">${rows}</table>
+         <ul><li><b>PayungPool</b> holds the money, the rules and the claims. The testnet and mainnet versions are the same contract.</li><li><b>PayBox</b> is a one-time address made for each purchase, so any wallet or swap service can pay.</li><li><b>PythMedian</b> takes the middle of five signed Pyth prices on mainnet. Pyth’s testnet contract rejects fresh data, so testnet uses a pretend price.</li><li><b>TestnetDesk</b> owns the testnet pool and opens the owner’s buttons to everyone.</li></ul>${firstRound()}`,
+        `<p>BSC Testnet, jaringan 97. Tiap alamat membuka kode sumber yang sudah terverifikasi.</p><table class="wide-table">${rows}</table>
+         <ul><li><b>PayungPool</b> memegang uang, aturan, dan pencairan. Versi testnet dan jaringan utama kontraknya sama.</li><li><b>PayBox</b> itu alamat sekali pakai buat tiap pembelian, jadi dompet atau layanan tukar mana pun bisa bayar.</li><li><b>PythMedian</b> mengambil harga tengah dari lima harga Pyth bertanda tangan di jaringan utama. Kontrak testnet Pyth menolak data baru, jadi testnet pakai harga mainan.</li><li><b>TestnetDesk</b> memiliki kontrak testnet dan membuka tombol pemilik buat semua orang.</li></ul>${firstRound()}`);
+    },
+  },
+  {
+    id: "security", name: ["Audit report", "Laporan audit"],
+    body: () => say(
+      `<p>This is our own review from 24 December 2026. No outside firm has audited the contracts, and no review can promise that code is free of bugs.</p>
+       <h3>What we did</h3><ul><li>Read all of our contracts line by line, then wrote attacks against them.</li><li>${total} automated tests, all passing. They include random inputs, long random sequences that check the contract can always pay, and real zero-knowledge proofs.</li><li>Broke the code on purpose in 237 ways, one line at a time. The tests caught 229. The other 8 behave exactly like the original.</li><li>Ran the Slither scanner. Its two high warnings are about calls to the price contract during start and settle. Every function that moves money shares one lock, so a call back in is refused.</li></ul>
+       <h3>Found and fixed</h3><table><tr><th>Finding</th><th>Severity</th><th>Fix</th></tr>
+       <tr><td>Anyone could turn an overpayment into extra tickets in a later batch</td><td>Medium</td><td>Each order becomes tickets once</td></tr>
+       <tr><td>Holders lost the payout if no price arrived in three days</td><td>Design</td><td>Seven days, open to anyone</td></tr>
+       <tr><td>Collecting needed an outside log service</td><td>Design</td><td>Codes are stored in the contract</td></tr></table>
+       <h3>Attacks that fail</h3><ul><li>Using a ticket twice, also with an altered proof or a disguised ticket mark.</li><li>Changing the recipient or the fee of someone else’s proof.</li><li>Burning someone’s proof on the public Semaphore contract to block them.</li><li>The owner withdrawing reserved money, or pausing payouts.</li></ul>
+       <h3>Risks that remain</h3><ul><li>If nobody sends the day 7 price within seven days, holders only get the ticket price back. The provider gains from that, so a second party must be able to send it.</li><li>We rely on Pyth, USDT, Semaphore and its trusted setup.</li><li>A wrong token sent to a one-time address can’t be recovered.</li><li>There is no relayer yet, so the account that pays gas is visible.</li></ul>`,
+      `<p>Ini pemeriksaan kami sendiri per 24 Desember 2026. Belum ada pihak luar yang mengaudit kontraknya, dan pemeriksaan apa pun nggak bisa menjamin kode bebas celah.</p>
+       <h3>Yang dilakukan</h3><ul><li>Baca semua kontrak kami baris per baris, lalu bikin serangan buat tiap bagian.</li><li>${total} tes otomatis, semuanya lulus. Termasuk masukan acak, rangkaian acak panjang yang mengecek kontrak selalu sanggup bayar, dan bukti zero-knowledge asli.</li><li>Merusak kodenya dengan sengaja lewat 237 cara, satu baris demi satu baris. Tesnya menangkap 229. Delapan sisanya hasilnya sama persis dengan kode asli.</li><li>Menjalankan pemindai Slither. Dua peringatan tingginya soal panggilan ke kontrak harga waktu mulai dan selesai. Semua fungsi yang memindahkan uang pakai satu kunci yang sama, jadi panggilan balik ditolak.</li></ul>
+       <h3>Ketemu dan diperbaiki</h3><table><tr><th>Temuan</th><th>Tingkat</th><th>Perbaikan</th></tr>
+       <tr><td>Siapa pun bisa mengubah kelebihan bayar jadi tiket tambahan di rombongan berikutnya</td><td>Sedang</td><td>Satu pesanan jadi tiket sekali saja</td></tr>
+       <tr><td>Pemegang tiket kehilangan ganti rugi kalau harga nggak datang dalam tiga hari</td><td>Desain</td><td>Tujuh hari, terbuka buat siapa pun</td></tr>
+       <tr><td>Pengambilan butuh layanan pencatat luar</td><td>Desain</td><td>Kode disimpan di kontrak</td></tr></table>
+       <h3>Serangan yang gagal</h3><ul><li>Memakai tiket dua kali, termasuk dengan bukti yang diubah atau tanda tiket yang disamarkan.</li><li>Mengganti penerima atau ongkos di bukti orang lain.</li><li>Menghanguskan bukti orang di kontrak Semaphore umum supaya dia gagal ambil.</li><li>Pemilik menarik uang cadangan atau menahan pencairan.</li></ul>
+       <h3>Risiko yang tersisa</h3><ul><li>Kalau harga hari ke-7 nggak dikirim dalam tujuh hari, pemegang tiket cuma dapat balik harga tiketnya. Penyedia dana untung dari situ, jadi harus ada pihak kedua yang bisa mengirim.</li><li>Kami bergantung pada Pyth, USDT, Semaphore, dan penyiapan kuncinya.</li><li>Token lain yang salah kirim ke alamat sekali pakai nggak bisa balik.</li><li>Belum ada pengantar transaksi, jadi akun yang bayar gas kelihatan.</li></ul>`),
+  },
+  {
+    id: "faq", name: ["Questions", "Tanya jawab"],
+    body: () => say(
+      `<details open><summary>Who takes the other side?</summary><p>A provider locks USDT and keeps the ticket price when ZEC doesn’t crash. In the prototype that is us. The contract never owes more than half of what it holds.</p></details>
+       <details><summary>What if I lose my ticket file?</summary><p>The money is lost to you. Nobody can restore the code, because nobody else ever had it.</p></details>
+       <details><summary>Can you stop me from collecting?</summary><p>No. The owner can stop new sales. Payouts and refunds have no off switch.</p></details>
+       <details><summary>Why not hide the number of tickets too?</summary><p>Identical tickets in packs of 1, 5 and 10 already hide exact holdings, and the code stays small enough to check.</p></details>
+       <details><summary>Is this insurance or advice?</summary><p>Neither. It is a prototype. Rules on products like this differ by country and need a lawyer before real sales.</p></details>`,
+      `<details open><summary>Siapa yang nanggung?</summary><p>Penyedia dana mengunci USDT dan dapat harga tiketnya kalau ZEC nggak jatuh. Di prototipe ini kami sendiri. Kontrak nggak pernah berutang lebih dari setengah uang yang dipegangnya.</p></details>
+       <details><summary>Kalau file tiket gua hilang?</summary><p>Uangnya nggak bisa lu ambil. Kodenya nggak bisa dibalikin karena nggak pernah ada orang lain yang punya.</p></details>
+       <details><summary>Kalian bisa nahan pencairan gua?</summary><p>Nggak. Pemilik bisa menghentikan penjualan baru. Pencairan dan pengembalian uang nggak punya tombol mati.</p></details>
+       <details><summary>Kenapa jumlah tiketnya nggak disembunyikan juga?</summary><p>Tiket kembar dalam paket 1, 5, dan 10 sudah menutupi jumlah persisnya, dan kodenya tetap cukup kecil buat diperiksa.</p></details>
+       <details><summary>Ini asuransi atau saran investasi?</summary><p>Bukan dua-duanya. Ini prototipe. Aturan produk kayak gini beda di tiap negara dan perlu dicek ahli hukum sebelum dijual beneran.</p></details>`),
+  },
+];
+
+let built = false;
+export function showDocs(part: string) {
+  if (!built) {
+    built = true;
+    render(() => {
+      const nav = el("nav", { className: "toc", ariaLabel: say("Docs", "Dokumen") }, ...DOCS.map((d) => el("a", { href: `#/docs/${d.id}` }, say(...d.name))));
+      const pages = DOCS.map((d) => {
+        const page = el("section", { id: `doc-${d.id}` }, el("h2", {}, say(...d.name)));
+        const body = el("div", { className: "prose" });
+        body.innerHTML = d.body(); // teks tetap dari berkas ini
+        page.append(body);
+        return page;
+      });
+      $("docs").replaceChildren(el("div", { className: "wrap" }, el("h1", { className: "page" }, say("How Payung works.", "Cara kerja Payung.")), el("div", { className: "book" }, nav, el("article", {}, ...pages))));
+      const spy = new IntersectionObserver((list) => {
+        for (const e of list) if (e.isIntersecting)
+          nav.querySelectorAll("a").forEach((a) => a.toggleAttribute("aria-current", a.hash.endsWith(e.target.id.slice(4))));
+      }, { rootMargin: "-20% 0px -70% 0px" });
+      pages.forEach((p) => spy.observe(p));
+    });
+  }
+  if (part) document.getElementById(`doc-${part}`)?.scrollIntoView();
+}

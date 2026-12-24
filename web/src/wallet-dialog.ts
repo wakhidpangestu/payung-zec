@@ -1,0 +1,269 @@
+// Dialog dompet: BNB Chain untuk jalan di testnet, Zcash untuk melihat dompet ZEC lu.
+import { deployment, SCAN, short } from "./deployment.ts";
+import { $, el, num, render, say, segmented } from "./ui.ts";
+import * as wallets from "./wallet.ts";
+import { WalletError, type Found } from "./wallet.ts";
+
+/** id, nama, logo, unduhan, dan alamat pembuka di aplikasi HP. */
+const KNOWN: { id: string; name: string; logo: string; get: string; phone?: (host: string, url: string) => string }[] = [
+  { id: "io.metamask", name: "MetaMask", logo: "metamask", get: "https://metamask.io/download", phone: (h) => `https://link.metamask.io/dapp/${h}` },
+  { id: "com.binance.wallet", name: "Binance Wallet", logo: "binance", get: "https://www.binance.com/en/download" },
+  { id: "com.trustwallet.app", name: "Trust Wallet", logo: "trust", get: "https://trustwallet.com/download", phone: (_, u) => `https://link.trustwallet.com/open_url?coin_id=20000714&url=${encodeURIComponent(u)}` },
+  { id: "com.okex.wallet", name: "OKX Wallet", logo: "okx", get: "https://okx.com/download", phone: (_, u) => `https://web3.okx.com/download?deeplink=${encodeURIComponent(`okx://wallet/dapp/url?dappUrl=${encodeURIComponent(u)}`)}` },
+  { id: "io.rabby", name: "Rabby", logo: "rabby", get: "https://rabby.io" },
+  { id: "com.bitget.web3", name: "Bitget Wallet", logo: "bitget", get: "https://web3.bitget.com/en/wallet-download" },
+  { id: "pro.tokenpocket", name: "TokenPocket", logo: "tokenpocket", get: "https://tokenpocket.pro/en/download/app" },
+  { id: "com.safepal", name: "SafePal", logo: "safepal", get: "https://www.safepal.com/en/download" },
+  { id: "com.coinbase.wallet", name: "Base (Coinbase)", logo: "coinbase", get: "https://coinbase.com/wallet/downloads" },
+  { id: "so.onekey.app.wallet", name: "OneKey", logo: "onekey", get: "https://www.onekey.so/download/" },
+  { id: "com.bybit", name: "Bybit Wallet", logo: "bybit", get: "https://www.bybit.com/en/web3" },
+  { id: "io.zerion.wallet", name: "Zerion", logo: "zerion", get: "https://zerion.io/extension" },
+  { id: "im.token.app", name: "imToken", logo: "imtoken", get: "https://token.im/download" },
+  { id: "xyz.talisman", name: "Talisman", logo: "talisman", get: "https://talisman.xyz/download" },
+];
+const ZCASH: { name: string; logo: string; get: string; how: [string, string] }[] = [
+  { name: "Zodl", logo: "zodl", get: "https://zodl.com", how: ["Phone wallet, formerly Zashi", "Dompet HP, dulu bernama Zashi"] },
+  { name: "Zingo", logo: "zingo", get: "https://zingolabs.org", how: ["Phone and desktop wallet", "Dompet HP dan komputer"] },
+  { name: "Zkool", logo: "zkool", get: "https://github.com/hhanh00/zkool2", how: ["Phone and desktop wallet", "Dompet HP dan komputer"] },
+];
+const NOIR = "https://chromewebstore.google.com/detail/noir-wallet/mfoghjbpfanobmnoemoepenjjcmfpmdn";
+const FAUCET = "https://www.bnbchain.org/en/testnet-faucet";
+
+const dialog = $<HTMLDialogElement>("wallet");
+let tab = 0;
+let after: (() => void) | null = null;
+type View = { at: "list" } | { at: "asking"; name: string; icon?: string; waiting?: boolean } | { at: "get"; name: string } | { at: "problem"; name: string; icon?: string; text: string; retry: () => void };
+let view: View = { at: "list" };
+let stop = new AbortController();
+let gas: { address: string; value: number } | null = null;
+
+const logo = (file: string) => new URL(`wallets/${file}`, document.baseURI).href;
+const iconOf = (w: Found) => w.icon ?? (KNOWN.find((k) => k.id === w.id) ? logo(`${KNOWN.find((k) => k.id === w.id)!.logo}.svg`) : undefined);
+
+export function explain(e: unknown, name: string): string {
+  const problem = e instanceof WalletError ? e.problem : "failed";
+  const said = e instanceof WalletError && e.message !== e.problem ? ` (${e.message})` : "";
+  switch (problem) {
+    case "rejected": return say("You declined it in the wallet. Nothing was sent.", "Lu tolak di dompet. Nggak ada yang terkirim.");
+    case "no-account": return say(`${name} has no BNB Chain account for this page. Add or pick one there, then try again.`, `${name} belum punya akun BNB Chain buat halaman ini. Tambah atau pilih dulu di sana, lalu coba lagi.`);
+    case "chain": return say(`${name} did not switch to BNB Smart Chain Testnet. Switch it there, then try again.`, `${name} belum pindah ke BNB Smart Chain Testnet. Pindahkan dari dompetnya, lalu coba lagi.`);
+    case "missing": return say("NoirWallet is not in this browser yet.", "NoirWallet belum ada di browser ini.");
+    default: return say(`${name} did not answer${said}. Open it from the browser toolbar, unlock it, then try again.`, `${name} nggak menjawab${said}. Buka dari pojok browser, masukkan sandinya, lalu coba lagi.`);
+  }
+}
+
+/** Buka dialog. `then` dijalankan setelah dompet BNB Chain siap di jaringan yang benar. */
+export function openWallet(then?: () => void, startTab = 0) {
+  after = then ?? null;
+  tab = startTab;
+  view = { at: "list" };
+  wallets.lookForWallets();
+  tabs?.show(tab);
+  draw();
+  if (!dialog.open) dialog.showModal();
+}
+export const ready = () => wallets.account?.chainId === wallets.CHAIN_ID;
+
+function proceed() {
+  if (!after || !ready()) return;
+  const run = after;
+  after = null;
+  dialog.close();
+  setTimeout(run); // setelah kejadian "close" selesai diurus
+}
+
+async function pick(w: Found) {
+  stop.abort();
+  const mine = (stop = new AbortController());
+  const icon = iconOf(w);
+  view = { at: "asking", name: w.name, icon };
+  draw();
+  try {
+    await wallets.connect(w, () => {
+      view = { at: "asking", name: w.name, icon, waiting: true };
+      draw();
+    }, mine.signal);
+    if (!ready()) await wallets.useTestnet();
+    view = { at: "list" };
+    draw();
+    proceed();
+  } catch (e) {
+    if (mine.signal.aborted) return;
+    if (wallets.account && e instanceof WalletError && (e.problem === "rejected" || e.problem === "chain")) {
+      view = { at: "list" }; // akunnya sudah masuk, tinggal jaringannya
+      return draw();
+    }
+    view = { at: "problem", name: w.name, icon, text: explain(e, w.name), retry: () => pick(w) };
+    draw();
+  }
+}
+
+async function pickNoir() {
+  const icon = logo("noir.webp");
+  view = { at: "asking", name: "NoirWallet", icon };
+  draw();
+  try {
+    await wallets.connectZcash();
+    view = { at: "list" };
+  } catch (e) {
+    view = e instanceof WalletError && e.problem === "missing"
+      ? { at: "get", name: "NoirWallet" }
+      : { at: "problem", name: "NoirWallet", icon, text: explain(e, "NoirWallet"), retry: pickNoir };
+  }
+  draw();
+}
+
+// ---------------------------------------------------------------- tampilan
+
+const pic = (src: string | undefined, size = "") =>
+  el("span", { className: `mk ${size}` }, src ? el("img", { src, alt: "", width: 48, height: 48, draggable: false }) : el("b", {}, "◆"));
+const button = (text: string, onclick: () => void, main = true) => el("button", { type: "button", className: `pill ${main ? "white" : "glass"}`, onclick }, text);
+const link = (text: string, href: string, main = true) => el("a", { className: `pill ${main ? "white" : "glass"}`, href, target: "_blank", rel: "noopener noreferrer" }, text);
+const back = () => button(say("Back", "Kembali"), () => {
+  stop.abort();
+  view = { at: "list" };
+  draw();
+}, false);
+const mobile = () => matchMedia("(pointer: coarse)").matches && location.protocol === "https:";
+
+function tile(name: string, src: string | undefined, note: string, onclick: () => void, on = false) {
+  return el("button", { type: "button", className: `tile${on ? " on" : ""}`, onclick }, pic(src), el("span", {}, el("b", {}, name), ...(note ? [el("small", {}, note)] : [])));
+}
+
+function bnbList(): HTMLElement[] {
+  const here = wallets.found;
+  const others = KNOWN.filter((k) => !here.some((w) => w.id === k.id || w.name === k.name));
+  const out: HTMLElement[] = [];
+  if (here.length)
+    out.push(el("h4", {}, say("In this browser", "Ada di browser ini")),
+      el("div", { className: "tiles mine" }, ...here.map((w) => tile(w.name, iconOf(w), say("Ready", "Siap dipakai"), () => pick(w), true))));
+  out.push(el("h4", {}, here.length ? say("Get another", "Pasang yang lain") : say("Choose a wallet", "Pilih dompet")),
+    el("div", { className: "tiles" }, ...others.map((k) => tile(k.name, logo(`${k.logo}.svg`), "", () => {
+      const host = location.host + location.pathname + location.hash;
+      if (mobile() && k.phone) location.href = k.phone(host, location.href);
+      else {
+        view = { at: "get", name: k.name };
+        draw();
+      }
+    }))));
+  return out;
+}
+
+function connected(): HTMLElement[] {
+  const a = wallets.account!;
+  if (gas?.address !== a.address && deployment)
+    import("./chain.ts").then((c) => c.gasBalance(a.address)).then((value) => {
+      gas = { address: a.address, value };
+      if (dialog.open && view.at === "list") draw();
+    }, () => undefined);
+  const known = gas?.address === a.address ? gas.value : null;
+  const copy = button(say("Copy address", "Salin alamat"), () => {
+    navigator.clipboard.writeText(a.address).then(() => (copy.textContent = say("Copied", "Tersalin")), () => (copy.textContent = say("Copying was blocked", "Salin diblokir")));
+  }, false);
+  const right = ready();
+  return [
+    el("div", { className: "who" }, pic(iconOf(a.from), "big"), el("div", {}, el("b", {}, short(a.address)), el("small", {}, a.from.name))),
+    el("dl", { className: "facts small" },
+      el("div", {}, el("dt", {}, say("Network", "Jaringan")), el("dd", { className: right ? "good" : "bad" }, right ? "BSC Testnet" : say("Wrong network", "Jaringan salah"))),
+      el("div", {}, el("dt", {}, say("Gas money", "Uang gas")), el("dd", {}, known === null ? "…" : `${num(known, 4)} tBNB`))),
+    ...(right ? [] : [button(say("Switch to BSC Testnet", "Pindah ke BSC Testnet"), async () => {
+      try {
+        await wallets.useTestnet();
+        draw();
+        proceed();
+      } catch (e) {
+        view = { at: "problem", name: a.from.name, icon: iconOf(a.from), text: explain(e, a.from.name), retry: () => { view = { at: "list" }; draw(); } };
+        draw();
+      }
+    })]),
+    ...(known !== null && known < 0.0005 ? [el("p", {}, say("This account needs a little test BNB to pay for gas. It is free.", "Akun ini butuh sedikit tBNB buat bayar gas. Gratis."),), link(say("Open the faucet", "Buka keran tBNB"), FAUCET)] : []),
+    el("div", { className: "actions" }, copy, link("BscScan", `${SCAN}/address/${a.address}`, false), button(say("Disconnect", "Putuskan"), () => wallets.disconnect(), false)),
+  ];
+}
+
+function zcashList(): HTMLElement[] {
+  const z = wallets.zcash;
+  if (z)
+    return [
+      el("div", { className: "who" }, pic(logo("noir.webp"), "big"), el("div", {}, el("b", {}, short(z.address)), el("small", {}, "NoirWallet"))),
+      el("dl", { className: "facts small" },
+        el("div", {}, el("dt", {}, say("Address type", "Jenis alamat")), el("dd", {}, z.shielded ? say("Shielded", "Privat") : say("Transparent", "Transparan"))),
+        el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ZEC` : say("Not synced yet", "Belum sinkron")))),
+      el("p", {}, say("Only shown to you, on this page. Paying with ZEC opens with the mainnet version.", "Cuma kelihatan sama lu, di halaman ini. Bayar pakai ZEC dibuka di versi jaringan utama.")),
+      el("div", { className: "actions" }, button(say("Disconnect", "Putuskan"), () => void wallets.disconnectZcash(), false)),
+    ];
+  return [
+    el("p", {}, say("Paying with ZEC opens with the mainnet version. You can already connect NoirWallet to check that it is shielded.", "Bayar pakai ZEC dibuka di versi jaringan utama. NoirWallet sudah bisa disambungkan sekarang buat ngecek alamatnya privat.")),
+    el("div", { className: "tiles mine" }, tile("NoirWallet", logo("noir.webp"), say("Shielded ZEC in the browser", "ZEC privat dari browser"), pickNoir, true)),
+    el("h4", {}, say("Pay by sending to a one-time address, later", "Nanti: bayar dengan kirim ke alamat sekali pakai")),
+    el("div", { className: "tiles mine" }, ...ZCASH.map((z) => {
+      const t = el("a", { className: "tile", href: z.get, target: "_blank", rel: "noopener noreferrer" }, pic(logo(`${z.logo}.webp`)), el("span", {}, el("b", {}, z.name), el("small", {}, say(...z.how))));
+      return t;
+    })),
+  ];
+}
+
+function getIt(name: string): HTMLElement[] {
+  const k = KNOWN.find((x) => x.name === name);
+  return [
+    el("div", { className: "stage" }, pic(logo(k ? `${k.logo}.svg` : "noir.webp"), "huge")),
+    el("h3", {}, say(`${name} is not in this browser.`, `${name} belum ada di browser ini.`)),
+    el("p", {}, say("Install it from its own site, then come back and reload this page.", "Pasang dari situs resminya, lalu balik ke sini dan muat ulang halaman.")),
+    el("div", { className: "actions" }, link(say(`Get ${name}`, `Pasang ${name}`), k?.get ?? NOIR), back()),
+  ];
+}
+
+let tabs: ReturnType<typeof segmented> | undefined;
+const seg = el("div", { className: "seg", role: "radiogroup" });
+const title = el("h3", { id: "wallet-title" });
+const close = el("button", { type: "button", className: "round glass close", onclick: () => dialog.close() }, "×");
+const body = el("div", { className: "wallet-body" });
+
+export function draw() {
+  title.textContent = view.at === "list" && tab === 0 && wallets.account ? say("Your wallet", "Dompet lu") : say("Connect a wallet", "Sambungkan dompet");
+  close.ariaLabel = say("Close", "Tutup");
+  seg.ariaLabel = say("Network", "Jaringan");
+  seg.hidden = view.at !== "list";
+  body.dataset.view = view.at;
+  if (view.at === "asking")
+    body.replaceChildren(
+      el("div", { className: "stage asking" }, pic(view.icon, "huge")),
+      el("h3", {}, view.waiting ? say(`${view.name} is already asking.`, `${view.name} masih nunggu jawaban.`) : say(`Answer in ${view.name}.`, `Jawab di ${view.name}.`)),
+      el("p", { role: "status" }, view.waiting
+        ? say("Click its icon next to the address bar, then approve. This page notices by itself.", "Klik ikonnya di samping kolom alamat, lalu setujui. Halaman ini tahu sendiri.")
+        : say("It asks to show your address. That moves no money.", "Dia minta izin nunjukin alamat lu. Nggak ada uang yang pindah.")),
+      el("div", { className: "actions" }, back()));
+  else if (view.at === "problem") {
+    const { retry, icon, text } = view;
+    body.replaceChildren(el("div", { className: "stage" }, pic(icon, "huge")), el("p", { className: "status bad", role: "alert" }, text), el("div", { className: "actions" }, button(say("Try again", "Coba lagi"), retry), back()));
+  } else if (view.at === "get") body.replaceChildren(...getIt(view.name));
+  else body.replaceChildren(...(tab ? zcashList() : wallets.account ? connected() : bnbList()));
+}
+
+export function startWalletUi() {
+  dialog.append(el("div", { className: "row between" }, title, close), seg, body);
+  tabs = segmented(seg, () => ["BNB Chain", "Zcash"], (i) => {
+    tab = i;
+    draw();
+  });
+  dialog.addEventListener("click", (e) => e.target === dialog && dialog.close());
+  dialog.addEventListener("close", () => {
+    stop.abort();
+    after = null;
+  });
+  const chips = [...document.querySelectorAll<HTMLButtonElement>("[data-wallet]")];
+  chips.forEach((b) => b.addEventListener("click", () => openWallet()));
+  const chip = () => chips.forEach((b) => {
+    const a = wallets.account;
+    b.classList.toggle("on", Boolean(a));
+    b.replaceChildren(...(a
+      ? [pic(iconOf(a.from), "tiny"), el("span", {}, ready() ? short(a.address) : say("Wrong network", "Jaringan salah"))]
+      : [el("span", {}, say("Connect wallet", "Sambungkan dompet"))]));
+  });
+  render(chip);
+  render(() => dialog.open && draw());
+  wallets.onWallet(() => {
+    chip();
+    if (dialog.open && view.at === "list") draw();
+  });
+}

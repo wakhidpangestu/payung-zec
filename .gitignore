@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out/
+cache/
+lib/
+web/public/zk/
+bsc-testnet.local.json
+.env
