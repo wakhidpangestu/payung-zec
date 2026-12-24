@@ -141,7 +141,21 @@ export interface Signer {
 type Told = (stage: "sign" | "mine", hash?: Address) => void;
 
 async function send(signer: Signer, call: Record<string, unknown>, told: Told): Promise<Address> {
-  const wallet = createWalletClient({ account: signer.address, chain: bscTestnet, transport: custom(signer.provider) });
+  // Kalau dompet menolak dengan kode umum, viem mencoba wallet_sendTransaction dan
+  // melaporkan "metode tidak didukung". Alasan asli dari dompetnya yang harus sampai ke pengguna.
+  let refused: unknown;
+  const provider = {
+    request: async (r: { method: string }) => {
+      if (r.method === "wallet_sendTransaction" && refused) throw refused;
+      try {
+        return await signer.provider.request(r as never);
+      } catch (e) {
+        if (r.method === "eth_sendTransaction") refused = e;
+        throw e;
+      }
+    },
+  };
+  const wallet = createWalletClient({ account: signer.address, chain: bscTestnet, transport: custom(provider, { retryCount: 0 }) });
   const { request } = await client.simulateContract({ ...call, account: signer.address } as never);
   told("sign");
   const hash = await wallet.writeContract(request as never);

@@ -7,7 +7,7 @@ import { BackupError, randomAddress, readBackup, work, writeBackup } from "./tic
 import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./ui.ts";
 import { account, detail, isNo, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
-import { explain, openWallet, ready } from "./wallet-dialog.ts";
+import { explain, FAUCET, LOW_GAS, openWallet, ready } from "./wallet-dialog.ts";
 import { quote, TAZ_FAUCETS, zcashTx, type Quote } from "./zec.ts";
 
 type Step = "choose" | "save" | "check" | "pay" | "wait" | "collect" | "done";
@@ -94,13 +94,53 @@ export function startApp() {
   function why(e: unknown, otherwise: string) {
     const all = `${(e as Error)?.message ?? ""} ${detail(e).text}`;
     if (isNo(e)) return say("You declined it in the wallet. Nothing was sent.", "Lu tolak di dompet. Nggak ada yang terkirim.");
-    if (/insufficient funds|exceeds the balance/i.test(all)) return say("Not enough test BNB for gas. Click your wallet at the top to find the faucet.", "tBNB buat gas kurang. Klik dompet lu di atas buat buka keran gratisnya.");
+    if (/insufficient (funds|balance)|exceeds the balance|balance does not cover|gas required exceeds/i.test(all)) {
+      void readGas();
+      return say("Not enough test BNB for gas in this account. Nothing was sent.", "tBNB buat gas di akun ini kurang. Nggak ada yang terkirim.");
+    }
     if (/SoldOut/.test(all)) return say("This batch is full. The next one opens in under a minute.", "Rombongan ini penuh. Yang berikutnya dibuka kurang dari semenit lagi.");
     if (/TicketAlreadyUsed/.test(all)) return say("That ticket was already collected.", "Tiket itu sudah pernah diambil.");
     if (/WrongState/.test(all)) return say("Someone else just finished this batch. Updating.", "Orang lain barusan menyelesaikan rombongan ini. Diperbarui dulu.");
     if (/chain|network.*mismatch/i.test(all) && !ready()) return say("Your wallet is on another network. Click it at the top to switch.", "Dompet lu ada di jaringan lain. Klik di atas buat pindah.");
     if (/fetch|timed? ?out|HTTP request|network/i.test(all)) return say("The testnet did not answer. Check your connection and try again.", "Jaringan testnet nggak menjawab. Cek internet lu, lalu coba lagi.");
-    return otherwise;
+    // Sebab yang belum dikenal ikut ditampilkan, supaya bisa ditelusuri.
+    const said = ((e as { details?: string })?.details || detail(e).text).split("\n")[0]!.slice(0, 160); // `details` dari viem adalah kata-kata dompetnya
+    return said ? `${otherwise} (${said})` : otherwise;
+  }
+
+  // Gas dibaca sebelum tombolnya diklik, jadi akun kosong ketahuan duluan.
+  let gas: { address: string; value: number } | null = null;
+  const signs = () => live && ready() && (step === "pay" || step === "wait" || step === "collect");
+  async function readGas() {
+    const at = account?.address;
+    if (!at || !signs()) return;
+    const value = await import("./chain.ts").then((c) => c.gasBalance(at)).catch(() => null);
+    if (value === null || account?.address !== at || (gas?.address === at && gas.value === value)) return;
+    if (gas?.address === at && value > gas.value) problem = "";
+    gas = { address: at, value };
+    if (!busy && signs()) keepFocus(root, draw);
+  }
+  const freshGas = () => open && !document.hidden && void readGas();
+  setInterval(freshGas, 8000);
+  addEventListener("focus", freshGas);
+  /** Tombol yang butuh tanda tangan. Kalau gasnya kosong, yang tampil cara mengisinya. */
+  function signing(main: HTMLElement, ...rest: HTMLElement[]): HTMLElement[] {
+    if (!signs()) return [actions(main, ...rest)];
+    if (gas?.address !== account!.address) {
+      void readGas();
+      return [actions(main, ...rest)];
+    }
+    if (gas.value >= LOW_GAS) return [actions(main, ...rest)];
+    const at = account!.address;
+    const copy = button(say("Copy address", "Salin alamat"), () => {
+      navigator.clipboard.writeText(at).then(() => (copy.textContent = say("Copied", "Tersalin")), () => (copy.textContent = say("Copying was blocked", "Salin diblokir")));
+    }, false);
+    return [
+      p(say(`This account (${short(at)}) has ${num(gas.value, 4)} tBNB, too little for gas. Send it about 0.001 test BNB. This page notices by itself.`,
+        `Akun ini (${short(at)}) isinya ${num(gas.value, 4)} tBNB, kurang buat gas. Kirim sekitar 0,001 tBNB ke sini. Halaman ini tahu sendiri kalau sudah masuk.`), "bad"),
+      actions(...(gas.value > 0 ? [main] : []), copy,
+        el("a", { className: "pill glass", href: FAUCET, target: "_blank", rel: "noopener noreferrer" }, say("Open the faucet", "Buka keran tBNB")), ...rest),
+    ];
   }
 
   /** Jalankan setelah dompet tersambung di jaringan yang benar. */
@@ -388,7 +428,7 @@ export function startApp() {
     p(live
       ? say(`${PACKS[pack]} ${pack ? "tickets" : "ticket"} for ${usd(cost(), 2)} in test dollars. Only the public codes go on-chain. The secret codes stay here.`, `${PACKS[pack]} tiket seharga ${usd(cost(), 2)} dolar mainan. Yang masuk ke jaringan cuma kode publiknya. Kode rahasianya tetap di sini.`)
       : say(`${usd(cost(), 2)}, about ${num(cost() / spot, 5)} ZEC. In practice mode nothing leaves your wallet.`, `${usd(cost(), 2)}, sekitar ${num(cost() / spot, 5)} ZEC. Di mode latihan nggak ada yang keluar dari dompet.`)),
-    actions(button(live ? (ready() ? say("Buy on testnet", "Beli di testnet") : say("Connect wallet and buy", "Sambungkan dompet lalu beli")) : say("Pretend to pay", "Pura-pura bayar"), () => withWallet(pay))),
+    ...signing(button(live ? (ready() ? say("Buy on testnet", "Beli di testnet") : say("Connect wallet and buy", "Sambungkan dompet lalu beli")) : say("Pretend to pay", "Pura-pura bayar"), () => withWallet(pay))),
   ];
   const views: Record<Step, () => (Node | string)[]> = {
     choose: () => {
@@ -444,7 +484,7 @@ export function startApp() {
           title(say("Test ZEC sent. Now the ticket.", "ZEC mainan terkirim. Sekarang tiketnya.")),
           p(say("On mainnet the swap would now pay the contract. Here the contract hands out test dollars instead, so your BNB Chain wallet signs once.", "Di jaringan utama, hasil tukarnya langsung masuk ke kontrak. Di sini kontraknya ngasih dolar mainan, jadi dompet BNB Chain lu tanda tangan sekali.")),
           el("a", { className: "tx", href: zcashTx(zecTx), target: "_blank", rel: "noopener noreferrer" }, say("See the shielded payment", "Lihat pembayaran privatnya")),
-          actions(button(ready() ? say("Make the ticket", "Jadikan tiket") : say("Connect wallet and make the ticket", "Sambungkan dompet lalu jadikan tiket"), () => withWallet(pay))),
+          ...signing(button(ready() ? say("Make the ticket", "Jadikan tiket") : say("Connect wallet and make the ticket", "Sambungkan dompet lalu jadikan tiket"), () => withWallet(pay))),
         ];
       void ask();
       const known = offer && typeof offer === "object" ? offer : null;
@@ -482,7 +522,7 @@ export function startApp() {
           title(live ? say("Seven days are over. How did it end?", "Tujuh hari lewat. Akhirnya gimana?") : say("Umbrella up. Pick how the week goes.", "Payung kebuka. Pilih jalannya minggu ini.")),
           p(among), ending(info), info,
           ...(live ? [p(say("Only on testnet: whoever finishes the batch picks the price. On mainnet it comes from Pyth.", "Khusus testnet: yang menyelesaikan rombongan boleh pilih harganya. Di jaringan utama harganya dari Pyth."), "note")] : []),
-          actions(button(live ? say("Finish the week", "Selesaikan minggunya") : say("Skip to day 7", "Lompat ke hari ke-7"), () => withWallet(finish))),
+          ...signing(button(live ? say("Finish the week", "Selesaikan minggunya") : say("Skip to day 7", "Lompat ke hari ke-7"), () => withWallet(finish))),
         ];
       }
       const ring = el("div", { className: "ring", id: "ring" }, el("b", { id: "ring-time" }, "–:––"));
@@ -538,7 +578,7 @@ export function startApp() {
       return [
         ...head, goal, hint,
         ...(left > 1 ? [how, note] : []),
-        actions(button(say(`Collect ${usd(each * left, 2)}`, `Ambil ${usd(each * left, 2)}`), () => withWallet(collect)),
+        ...signing(button(say(`Collect ${usd(each * left, 2)}`, `Ambil ${usd(each * left, 2)}`), () => withWallet(collect)),
           button(say("Use an example address", "Pakai alamat contoh"), () => { input.value = randomAddress(); check(); }, false)),
       ];
     },

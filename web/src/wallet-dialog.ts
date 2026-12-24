@@ -27,7 +27,9 @@ const ZCASH: { name: string; logo: string; get: string; how: [string, string] }[
   { name: "Zkool", logo: "zkool", get: "https://github.com/hhanh00/zkool2", how: ["Phone and desktop wallet", "Dompet HP dan komputer"] },
 ];
 const NOIR = "https://chromewebstore.google.com/detail/noir-wallet/mfoghjbpfanobmnoemoepenjjcmfpmdn";
-const FAUCET = "https://www.bnbchain.org/en/testnet-faucet";
+/** Di bawah ini akun dianggap kekurangan gas. Satu pembelian makan sekitar 0,0001 tBNB. */
+export const LOW_GAS = 0.0005;
+export const FAUCET = "https://www.bnbchain.org/en/testnet-faucet";
 
 const dialog = $<HTMLDialogElement>("wallet");
 let tab = 0;
@@ -186,7 +188,7 @@ function connected(): HTMLElement[] {
         draw();
       }
     })]),
-    ...(known !== null && known < 0.0005 ? [el("p", {}, say("This account needs a little test BNB to pay for gas. It is free.", "Akun ini butuh sedikit tBNB buat bayar gas. Gratis."),), link(say("Open the faucet", "Buka keran tBNB"), FAUCET)] : []),
+    ...(known !== null && known < LOW_GAS ? [el("p", {}, say("This account needs a little test BNB to pay for gas. It is free.", "Akun ini butuh sedikit tBNB buat bayar gas. Gratis."),), link(say("Open the faucet", "Buka keran tBNB"), FAUCET)] : []),
     el("div", { className: "actions" }, copy, link("BscScan", `${SCAN}/address/${a.address}`, false), danger(say("Disconnect", "Putuskan"), () => wallets.disconnect())),
   ];
 }
