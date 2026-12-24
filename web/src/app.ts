@@ -435,7 +435,12 @@ export function startApp() {
           ...(known ? [row(say("Real swap time", "Lama tukar asli"), say(`about ${known.minutes} min`, `sekitar ${known.minutes} menit`))] : []),
           ...(zcash?.test && zcash.balance ? [row(say("Your test ZEC", "ZEC mainan lu"), `${zcash.balance} TAZ`)] : [])),
         p((offer === "none" ? say("The swap service did not answer, so this is our own estimate. ", "Layanan tukarnya nggak menjawab, jadi ini perkiraan kami. ") : say("The price is live from NEAR Intents. ", "Harganya langsung dari NEAR Intents. ")) + say("That swap only takes real ZEC, so this test sends the same amount of test ZEC (TAZ) back to your own shielded address. Real ZEC is refused.", "Jalur itu cuma menerima ZEC asli, jadi tes ini ngirim TAZ (ZEC mainan) sejumlah itu balik ke alamat privat lu sendiri. ZEC asli ditolak."), "note"),
-        actions(offer === "asking" ? button(say("Getting the price", "Ngambil harga"), () => {}) : button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec)),
+        actions(offer === "asking" ? button(say("Getting the price", "Ngambil harga"), () => {}) : button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec),
+          button(say("Use test dollars instead", "Pakai dolar mainan aja"), () => {
+            withZec = false;
+            problem = "";
+            draw();
+          }, false)),
         el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
           el("ol", { className: "how-to" },
             el("li", {}, say("In NoirWallet open the menu (☰), Settings, Developer Settings. Turn on Testnet Mode, press Enable & Restart, then unlock it.", "Di NoirWallet buka menu (☰), Settings, Developer Settings. Nyalakan Testnet Mode, tekan Enable & Restart, lalu buka kuncinya.")),
