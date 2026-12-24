@@ -83,27 +83,29 @@ Eight versions still pass every test, because the change makes no difference:
 
 ## Deployment
 
-BSC Testnet, chain 97, 24 December 2026.
+BSC Testnet, chain 97, 25 December 2026.
 
-| Contract | Address | Sourcify | BscScan |
-|---|---|---|---|
-| PayungPool | [`0xaf26E9427a811b085B936e7C64319d44c32bbb5A`](https://testnet.bscscan.com/address/0xaf26E9427a811b085B936e7C64319d44c32bbb5A#code) | exact match | verified |
-| TestnetDesk | [`0x453f60cecae97adefe4d5ff8de723dfcc55b0170`](https://testnet.bscscan.com/address/0x453f60cecae97adefe4d5ff8de723dfcc55b0170#code) | exact match | verified |
-| TestUSDT | [`0x47216bc488dbe0abf13c678d4e84c31f1295d61f`](https://testnet.bscscan.com/address/0x47216bc488dbe0abf13c678d4e84c31f1295d61f#code) | exact match | verified |
-| TestnetPriceSource | [`0x86277FD51C5CF7755a2697B7AF888072FEFe9284`](https://testnet.bscscan.com/address/0x86277FD51C5CF7755a2697B7AF888072FEFe9284#code) | exact match | verified |
-| Semaphore | [`0xbe135579b3229fafa4bcc8e88fb4ac8817bbe5fc`](https://repo.sourcify.dev/97/0xbe135579b3229fafa4bcc8e88fb4ac8817bbe5fc) | exact match | sent, no answer yet |
-| SemaphoreVerifier | [`0x085333332e149b2e11f8c8982dfac6640e835228`](https://repo.sourcify.dev/97/0x085333332e149b2e11f8c8982dfac6640e835228) | exact match | sent, no answer yet |
+| Contract | Address | Sourcify |
+|---|---|---|
+| PayungPool | [`0x3922198e32202E113CA5208CD2672b086D1E71a5`](https://repo.sourcify.dev/97/0x3922198e32202E113CA5208CD2672b086D1E71a5) | exact match |
+| ZecDesk | [`0x6b95a81e9215ff8f079edde4843f234ce3ea403a`](https://repo.sourcify.dev/97/0x6b95a81e9215ff8f079edde4843f234ce3ea403a) | exact match |
+| TestUSDT | [`0x3a05a4f3d05b92d5dbf481336c405a22e4761eee`](https://repo.sourcify.dev/97/0x3a05a4f3d05b92d5dbf481336c405a22e4761eee) | exact match |
+| TestnetPriceSource | [`0x1f793673717f9D7D29593dA60A9B492399478735`](https://repo.sourcify.dev/97/0x1f793673717f9D7D29593dA60A9B492399478735) | exact match |
+| Semaphore | [`0x986a8364af5a40a62298f7c22f9f003a3467a821`](https://repo.sourcify.dev/97/0x986a8364af5a40a62298f7c22f9f003a3467a821) | exact match |
+| SemaphoreVerifier | [`0x75e6f9b842f7eb7ab40cac686007e0fce979755a`](https://repo.sourcify.dev/97/0x75e6f9b842f7eb7ab40cac686007e0fce979755a) | exact match |
 
 Semaphore has no official deployment on BNB Chain at its usual address, so the unchanged version 4.14.5 was deployed for this project.
 
-The first round:
+The first round, run by the deploy script:
 
 | Step | Transaction |
 |---|---|
-| Purchase of 5 tickets | [`0xb7ce767f…`](https://testnet.bscscan.com/tx/0xb7ce767f329ab378bf7b3bdbe2046a96dd16bac158b24d6751816adfe36a0b5e) |
-| Purchase of 5 tickets | [`0xd7b1b4c6…`](https://testnet.bscscan.com/tx/0xd7b1b4c611e62a5057285f709f7fb48a6452a7e348cc042a39a3710ec5f484be) |
-| End price, 9.469 tUSDT per ticket | [`0x9301afd9…`](https://testnet.bscscan.com/tx/0x9301afd9e89c236a0436547c4cdd354b56434c599f1c1b7f2ab2460a9c9183c8) |
-| Payout to a new address | [`0xeee90380…`](https://testnet.bscscan.com/tx/0xeee90380b9fe498a233f7157d8d2136d9c8fecfc5e593db5f1e60e2fc48d2156) |
-| Payout to another new address | [`0xaa7d7750…`](https://testnet.bscscan.com/tx/0xaa7d7750ba2114731dc8d7c579084598173fed3a1817f93cea99b5df6f3a2bb1) |
+| Purchase of 5 tickets | [`0xe435477a…`](https://testnet.bscscan.com/tx/0xe435477a0bf993ebfd5a16453dba82ca3d0652a8dc0875c4eedae3d06bc5acc7) |
+| Purchase of 5 tickets | [`0xe6210e6b…`](https://testnet.bscscan.com/tx/0xe6210e6ba84ceb325a245c698943e672c06cc0b9dbf4631e56323a3e617d6a3a) |
+| End price, 9.469 tUSDT per ticket | [`0xec91d705…`](https://testnet.bscscan.com/tx/0xec91d7054e0149e126d59ee3fbadbc1e123ee2ec84482927077a3650fe018915) |
+| Payout to a new address | [`0x7f4f60c2…`](https://testnet.bscscan.com/tx/0x7f4f60c2e083cb08f96c793cffcfa4e7af82947e9cf12e5298c97d2d6e431cda) |
+| Payout to another new address | [`0x191f39d0…`](https://testnet.bscscan.com/tx/0x191f39d0488dc8a40a23ad5deef423d059d50d596148a3f669352606759bbc83) |
 
-All receipts were read back from a public node after the run: every transaction succeeded and both new addresses hold 9.469 tUSDT.
+The tickets in this round were paid with pretend dollars. The script also tried to use a ticket twice, and the contract refused it.
+
+The first version, from 24 December, had no ZEC payments. Its addresses and first round are in [`deployments/old/bsc-testnet-1.json`](../deployments/old/bsc-testnet-1.json).

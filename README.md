@@ -29,8 +29,8 @@ Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: i
 
 | Contract | Address |
 |---|---|
-| PayungPool | [`0xaf26E9427a811b085B936e7C64319d44c32bbb5A`](https://testnet.bscscan.com/address/0xaf26E9427a811b085B936e7C64319d44c32bbb5A#code) |
-| TestnetDesk | [`0x453f60cecae97adefe4d5ff8de723dfcc55b0170`](https://testnet.bscscan.com/address/0x453f60cecae97adefe4d5ff8de723dfcc55b0170#code) |
+| PayungPool | [`0x3922198e32202E113CA5208CD2672b086D1E71a5`](https://repo.sourcify.dev/97/0x3922198e32202E113CA5208CD2672b086D1E71a5) |
+| ZecDesk | [`0x6b95a81e9215ff8f079edde4843f234ce3ea403a`](https://repo.sourcify.dev/97/0x6b95a81e9215ff8f079edde4843f234ce3ea403a) |
 
 The other four are in [`docs/SECURITY.md`](docs/SECURITY.md#deployment). All six match their source code exactly on Sourcify.
 

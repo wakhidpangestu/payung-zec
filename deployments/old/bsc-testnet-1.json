@@ -1,0 +1,76 @@
+{
+  "chainId": 97,
+  "block": "150340830",
+  "contracts": {
+    "SemaphoreVerifier": {
+      "address": "0x085333332e149b2e11f8c8982dfac6640e835228",
+      "tx": "0xf40f08efd42a5eb5e8e8cad9b471235d42d56cbe40557af08995d9d44e41c168"
+    },
+    "Semaphore": {
+      "address": "0xbe135579b3229fafa4bcc8e88fb4ac8817bbe5fc",
+      "tx": "0x75ec9f3408a437499550d8b7830b516433d624a0b23f8a60ca66d65231025847"
+    },
+    "TestUSDT": {
+      "address": "0x47216bc488dbe0abf13c678d4e84c31f1295d61f",
+      "tx": "0x950236ab2951edbbe988a701dad69deff96f55b97dc6e2ca9ac74dbbd1beee46"
+    },
+    "TestnetDesk": {
+      "address": "0x453f60cecae97adefe4d5ff8de723dfcc55b0170",
+      "tx": "0x6393259b245da5b0c38d264214109f4de90cf65a959a0008a1a3745dedc7546c"
+    },
+    "PayungPool": {
+      "address": "0xaf26E9427a811b085B936e7C64319d44c32bbb5A",
+      "tx": "0x6393259b245da5b0c38d264214109f4de90cf65a959a0008a1a3745dedc7546c"
+    },
+    "TestnetPriceSource": {
+      "address": "0x86277FD51C5CF7755a2697B7AF888072FEFe9284",
+      "tx": "0x6393259b245da5b0c38d264214109f4de90cf65a959a0008a1a3745dedc7546c"
+    }
+  },
+  "verified": {
+    "SemaphoreVerifier": {
+      "sourcify": "exact_match",
+      "bscscan": "belum selesai"
+    },
+    "Semaphore": {
+      "sourcify": "exact_match",
+      "bscscan": "belum selesai"
+    },
+    "TestUSDT": {
+      "sourcify": "exact_match",
+      "bscscan": "cocok"
+    },
+    "TestnetDesk": {
+      "sourcify": "exact_match",
+      "bscscan": "cocok"
+    },
+    "PayungPool": {
+      "sourcify": "exact_match",
+      "bscscan": "cocok"
+    },
+    "TestnetPriceSource": {
+      "sourcify": "exact_match",
+      "bscscan": "cocok"
+    }
+  },
+  "round": {
+    "batch": 1,
+    "buys": [
+      "0xb7ce767f329ab378bf7b3bdbe2046a96dd16bac158b24d6751816adfe36a0b5e",
+      "0xd7b1b4c611e62a5057285f709f7fb48a6452a7e348cc042a39a3710ec5f484be"
+    ],
+    "finish": "0x9301afd9e89c236a0436547c4cdd354b56434c599f1c1b7f2ab2460a9c9183c8",
+    "claims": [
+      {
+        "tx": "0xeee90380b9fe498a233f7157d8d2136d9c8fecfc5e593db5f1e60e2fc48d2156",
+        "to": "0x2b37D6AAa216819c92648c968b56A61a42D0042C"
+      },
+      {
+        "tx": "0xaa7d7750ba2114731dc8d7c579084598173fed3a1817f93cea99b5df6f3a2bb1",
+        "to": "0xb5515136d416D88607A12BF2dD54a5b491812076"
+      }
+    ],
+    "payout": "9.469074448716188384",
+    "at": "2026-12-24T12:15:54.544Z"
+  }
+}
