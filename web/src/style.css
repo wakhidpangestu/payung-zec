@@ -234,7 +234,7 @@ footer{padding-block:40px 70px;display:flex;flex-wrap:wrap;gap:10px 40px;justify
 @media(max-width:1080px){.links{display:none}}
 @media(max-width:760px){
   /* Tinggi menu bawah plus jarak napas di atasnya. */
-  :root{--dock:calc(68px + max(14px,env(safe-area-inset-bottom)))}
+  :root{--gap:max(8px,env(safe-area-inset-bottom) - 14px);--dock:calc(68px + var(--gap))}
   body{padding-bottom:var(--dock)}
   .bar{inset-block-start:8px}.bar{gap:4px}.to-app{display:none}
   /* Di HP dompet cukup logonya, supaya bahasa dan dompet muat berdampingan. */
@@ -249,7 +249,7 @@ footer{padding-block:40px 70px;display:flex;flex-wrap:wrap;gap:10px 40px;justify
   .work{min-height:0}.track li{font-size:12.5px}
   .stack article{min-height:0;top:calc(76px + var(--n,0)*12px)}.head{margin-bottom:26px}
   .seg button{padding-inline:15px}
-  .dock{position:fixed;z-index:9;bottom:max(14px,env(safe-area-inset-bottom));inset-inline:16px;display:flex;gap:8px;align-items:center}
+  .dock{position:fixed;z-index:9;bottom:var(--gap);inset-inline:16px;display:flex;gap:8px;align-items:center}
   /* Di luar aplikasi, tombol putih menggantikan tab Tiket. Di dalam aplikasi, tabnya memenuhi lebar layar. */
   .dock .pill{margin-left:auto;min-height:44px;padding:0 17px;font-size:14.5px}html[data-view=app] .dock .pill,html:not([data-view=app]) .dock .seg button:nth-of-type(2){display:none}html[data-view=app] .dock .seg,html[data-view=app] .dock .seg button{flex:1}
   .dock .seg{background-color:#1b1e23b0}.dock .seg button{min-height:46px;padding-inline:16px}

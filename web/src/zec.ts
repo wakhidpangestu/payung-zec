@@ -38,4 +38,4 @@ export async function sendTest(noir: Noir, to: string, amount: string): Promise<
 }
 
 export const zcashTx = (id: string) => `https://testnet.zcashexplorer.app/transactions/${id}`;
-export const TAZ_FAUCETS = ["https://fauzec.com/", "https://jacknrose.co.uk/faucet-taz"] as const;
+export const TAZ_FAUCETS = ["https://jacknrose.co.uk/faucet-taz", "https://zcash-faucet.vercel.app/"] as const;
