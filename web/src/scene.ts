@@ -243,7 +243,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   gl.vertexAttribPointer(seed, 4, gl.FLOAT, false, 0, 0);
   gl.vertexAttribDivisor(seed, 1);
 
-  const now = { open: 0.5, burst: 0, focus: 0, rain: 0.35, x: 0, y: 0, scale: 1, alpha: 1, tx: 0, ty: 0 };
+  const now = { open: 0.5, burst: 0, focus: 0, rain: 0, x: 0, y: 0, scale: 1, alpha: 0, tx: 0, ty: 0 };
   const goal = { ...now };
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const small = matchMedia("(max-width: 760px)");
