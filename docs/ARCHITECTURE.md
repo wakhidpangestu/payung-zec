@@ -95,7 +95,10 @@ Runs without a wallet or network. The codes, the file and the proofs are real. T
 
 ## Not built yet
 
-- Paying straight from shielded ZEC. The PayBox contract is ready for it and NoirWallet is detected, but no real ZEC payment has been made.
+- Paying for a ticket with real shielded ZEC. The PayBox contract is ready for it, but no real ZEC payment has been made. NEAR Intents, the swap route, only takes mainnet ZEC, so BSC Testnet has a rehearsal instead (`web/src/zec.ts`):
+  1. The app asks NEAR Intents for a live quote to turn ZEC into the ticket price in USDT on BNB Chain. It is a dry quote, so no deposit address is created.
+  2. NoirWallet sends that amount of test ZEC (TAZ) from shielded funds back to the user's own shielded address. The app refuses any address that is not a Zcash testnet address.
+  3. The BNB Chain wallet buys the ticket with test dollars. No swap links the two payments.
 - A relayer that pays gas for claims. The contract already supports one, with the fee fixed inside the proof.
 - Mobile wallets through WalletConnect. Phone users open the site inside their wallet's own browser.
 - A service that sends the prices on mainnet.

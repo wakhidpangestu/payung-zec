@@ -12,6 +12,7 @@ Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: i
 
 - **Practice mode** needs no wallet. [Open the app](https://payung-zec.vercel.app/app) and choose Practice.
 - **BSC Testnet** needs a wallet and a little free test BNB for gas. The contract gives you the test dollars. A round takes three minutes: one minute of sale, then two minutes that stand for seven days.
+- **Test ZEC** is an option at the Pay step on BSC Testnet. It needs NoirWallet set to Zcash Testnet and free test ZEC. It rehearses the shielded payment with a live swap quote. Real ZEC is refused, and the test dollars still pay for the ticket.
 
 ## What is in here
 

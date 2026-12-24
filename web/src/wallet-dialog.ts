@@ -48,6 +48,7 @@ export function explain(e: unknown, name: string): string {
     case "no-account": return say(`${name} has no BNB Chain account for this page. Add or pick one there, then try again.`, `${name} belum punya akun BNB Chain buat halaman ini. Tambah atau pilih dulu di sana, lalu coba lagi.`);
     case "chain": return say(`${name} did not switch to BNB Smart Chain Testnet. Switch it there, then try again.`, `${name} belum pindah ke BNB Smart Chain Testnet. Pindahkan dari dompetnya, lalu coba lagi.`);
     case "missing": return say("NoirWallet is not in this browser yet.", "NoirWallet belum ada di browser ini.");
+    case "mainnet": return say("NoirWallet is on Mainnet, so nothing was sent. In NoirWallet open Settings, Developer Settings, choose Testnet, then unlock it again.", "NoirWallet lagi di Mainnet, jadi nggak ada yang dikirim. Di NoirWallet buka Settings, Developer Settings, pilih Testnet, lalu buka kuncinya lagi.");
     default: return say(`${name} did not answer${said}. Open it from the browser toolbar, unlock it, then try again.`, `${name} nggak menjawab${said}. Buka dari pojok browser, masukkan sandinya, lalu coba lagi.`);
   }
 }
@@ -118,6 +119,7 @@ async function pickNoir() {
 const pic = (src: string | undefined, size = "") =>
   el("span", { className: `mk ${size}` }, src ? el("img", { src, alt: "", width: 48, height: 48, draggable: false }) : el("b", {}, "◆"));
 const button = (text: string, onclick: () => void, main = true) => el("button", { type: "button", className: `pill ${main ? "white" : "glass"}`, onclick }, text);
+const danger = (text: string, onclick: () => void) => el("button", { type: "button", className: "pill danger", onclick }, text);
 const link = (text: string, href: string, main = true) => el("a", { className: `pill ${main ? "white" : "glass"}`, href, target: "_blank", rel: "noopener noreferrer" }, text);
 const back = () => button(say("Back", "Kembali"), () => {
   stop.abort();
@@ -177,7 +179,7 @@ function connected(): HTMLElement[] {
       }
     })]),
     ...(known !== null && known < 0.0005 ? [el("p", {}, say("This account needs a little test BNB to pay for gas. It is free.", "Akun ini butuh sedikit tBNB buat bayar gas. Gratis."),), link(say("Open the faucet", "Buka keran tBNB"), FAUCET)] : []),
-    el("div", { className: "actions" }, copy, link("BscScan", `${SCAN}/address/${a.address}`, false), button(say("Disconnect", "Putuskan"), () => wallets.disconnect(), false)),
+    el("div", { className: "actions" }, copy, link("BscScan", `${SCAN}/address/${a.address}`, false), danger(say("Disconnect", "Putuskan"), () => wallets.disconnect())),
   ];
 }
 
@@ -188,12 +190,14 @@ function zcashList(): HTMLElement[] {
       el("div", { className: "who" }, pic(logo("noir.webp"), "big"), el("div", {}, el("b", {}, short(z.address)), el("small", {}, "NoirWallet"))),
       el("dl", { className: "facts small" },
         el("div", {}, el("dt", {}, say("Address type", "Jenis alamat")), el("dd", {}, z.shielded ? say("Shielded", "Privat") : say("Transparent", "Transparan"))),
-        el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ZEC` : say("Not synced yet", "Belum sinkron")))),
-      el("p", {}, say("Only shown to you, on this page. Paying with ZEC opens with the mainnet version.", "Cuma kelihatan sama lu, di halaman ini. Bayar pakai ZEC dibuka di versi jaringan utama.")),
-      el("div", { className: "actions" }, button(say("Disconnect", "Putuskan"), () => void wallets.disconnectZcash(), false)),
+        el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ${z.test ? "TAZ" : "ZEC"}` : say("Not synced yet", "Belum sinkron")))),
+      el("p", {}, z.test
+        ? say("Only shown to you, on this page. You can try the ZEC payment with test ZEC when you buy a ticket.", "Cuma kelihatan sama lu, di halaman ini. Pas beli tiket, lu bisa coba bayar pakai ZEC mainan.")
+        : say("Only shown to you, on this page. This wallet is on Mainnet. To try the payment without real money, switch it to Testnet in its Developer Settings.", "Cuma kelihatan sama lu, di halaman ini. Dompet ini lagi di Mainnet. Buat nyoba bayar tanpa uang asli, pindahkan ke Testnet di Developer Settings-nya.")),
+      el("div", { className: "actions" }, danger(say("Disconnect", "Putuskan"), () => void wallets.disconnectZcash())),
     ];
   return [
-    el("p", {}, say("Paying with ZEC opens with the mainnet version. You can already connect NoirWallet to check that it is shielded.", "Bayar pakai ZEC dibuka di versi jaringan utama. NoirWallet sudah bisa disambungkan sekarang buat ngecek alamatnya privat.")),
+    el("p", {}, say("NoirWallet can pay with test ZEC now. Real ZEC opens with the mainnet version.", "NoirWallet sudah bisa bayar pakai ZEC mainan. ZEC asli dibuka di versi jaringan utama.")),
     el("div", { className: "tiles mine" }, tile("NoirWallet", logo("noir.webp"), say("Shielded ZEC in the browser", "ZEC privat dari browser"), pickNoir, true)),
     el("h4", {}, say("Pay by sending to a one-time address, later", "Nanti: bayar dengan kirim ke alamat sekali pakai")),
     el("div", { className: "tiles mine" }, ...ZCASH.map((z) => {
@@ -260,7 +264,7 @@ export function startWalletUi() {
     b.title = a ? short(a.address) : "";
     b.replaceChildren(...(a
       ? [pic(iconOf(a.from), "tiny"), el("span", {}, ready() ? short(a.address) : say("Wrong network", "Jaringan salah"))]
-      : [el("span", {}, say("Connect wallet", "Sambungkan dompet"))]));
+      : [el("span", {}, say("Connect", "Sambungkan"), el("i", {}, say(" wallet", " dompet")))]));
   });
   render(chip);
   render(() => dialog.open && draw());

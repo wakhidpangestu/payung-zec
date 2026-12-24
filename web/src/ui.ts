@@ -130,7 +130,7 @@ export function segmented(root: HTMLElement, labels: () => string[], onPick: (in
     root.classList.remove("held");
     if (!dragged) return;
     const distance = (b: HTMLElement) => Math.abs(b.offsetLeft + b.offsetWidth / 2 - center);
-    pick(buttons.indexOf(buttons.reduce((a, b) => (distance(b) < distance(a) ? b : a))));
+    pick(buttons.indexOf(buttons.filter((b) => b.offsetWidth).reduce((a, b) => (distance(b) < distance(a) ? b : a))));
   };
   addEventListener("pointerup", release);
   addEventListener("pointercancel", release);

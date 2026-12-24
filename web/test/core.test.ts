@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AbiCoder, keccak256 } from "ethers";
 import { payout, premium, presets, spot, today, year } from "../src/price.ts";
+import { isTestAddress, sendTest } from "../src/zec.ts";
 import { BackupError, claimMessage, claimScope, readBackup, writeBackup } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
@@ -42,4 +43,20 @@ test("file cadangan: dibuka lagi, sandi salah ditolak, isi rusak ditolak", async
   await assert.rejects(readBackup(locked, "panas"), (e) => e instanceof BackupError && e.problem === "password");
   for (const bad of ["", "null", "{}", '{"app":"payung-zec","version":1,"tickets":[1]}'])
     await assert.rejects(readBackup(bad, ""), (e) => e instanceof BackupError && e.problem === "format");
+});
+
+test("langkah ZEC: cuma alamat testnet yang boleh, dan balik ke pemiliknya", async () => {
+  const sent: unknown[] = [];
+  const noir = (shielded: string) => ({ zcash: {
+    getAccounts: async () => ({ shielded }),
+    connect: async () => ({ shielded }),
+    sendTransaction: async (p: unknown) => (sent.push(p), "ab".repeat(32)),
+  } });
+  for (const real of ["u1abc", "zs1abc", "t1abc", "tm1abc", ""]) {
+    assert.equal(isTestAddress(real), false);
+    await assert.rejects(sendTest(noir(real), "0.003"));
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(await sendTest(noir("utest1abc"), "0.003"), "ab".repeat(32));
+  assert.deepEqual(sent, [{ to: "utest1abc", amount: "0.003", fundingSource: "shielded" }]);
 });

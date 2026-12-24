@@ -1,6 +1,8 @@
 // Dompet BNB Chain (EIP-6963) dan dompet Zcash (NoirWallet). Tanpa tampilan.
 import type { EIP1193Provider } from "viem";
 import type { Address } from "./deployment.ts";
+import { WalletError } from "./wallet-error.ts";
+import { isTestAddress, sendTest } from "./zec.ts";
 
 export interface Found {
   id: string;
@@ -16,6 +18,7 @@ export interface Account {
 export interface ZcashAccount {
   address: string;
   shielded: boolean;
+  test: boolean; // NoirWallet sedang di Testnet Mode
   balance?: string;
 }
 
@@ -117,14 +120,7 @@ async function enter(w: Found, address: Address) {
   changed();
 }
 
-export type WalletProblem = "rejected" | "no-account" | "failed" | "stopped" | "chain" | "missing";
-export class WalletError extends Error {
-  problem: WalletProblem;
-  constructor(problem: WalletProblem, text = "") {
-    super(text || problem);
-    this.problem = problem;
-  }
-}
+export { WalletError };
 
 /** Kata dompet yang sebenarnya, digali dari bungkus-bungkusnya. */
 export function detail(e: unknown): { code?: number; text: string } {
@@ -223,12 +219,23 @@ export async function connectZcash() {
     const got = await noir.zcash.connect();
     const address = got.shielded || got.transparent;
     if (!address) throw new WalletError("no-account");
-    zcash = { address, shielded: Boolean(got.shielded) };
+    zcash = { address, shielded: Boolean(got.shielded), test: isTestAddress(got.shielded) };
     changed();
     const balance = await noir.zcash.getBalance().catch(() => null);
     // Belum sinkron berarti belum tahu, bukan nol.
     if (balance?.accounts?.[0]?.synced) zcash = { ...zcash, balance: balance.shielded };
     changed();
+  } catch (e) {
+    if (e instanceof WalletError) throw e;
+    throw new WalletError(isNo(e) ? "rejected" : "failed", detail(e).text);
+  }
+}
+/** Bayar TAZ dari NoirWallet. Mengembalikan nomor transaksinya. */
+export async function payTestZec(amount: string): Promise<string> {
+  await connectZcash();
+  const { getNoirWallet } = await import("@noir-wallet/sdk");
+  try {
+    return await sendTest(getNoirWallet()!, amount);
   } catch (e) {
     if (e instanceof WalletError) throw e;
     throw new WalletError(isNo(e) ? "rejected" : "failed", detail(e).text);
