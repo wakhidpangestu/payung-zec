@@ -433,7 +433,7 @@ export function startApp() {
         actions(offer === "asking" ? button(say("Getting the price", "Ngambil harga"), () => {}) : button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec)),
         el("details", { open: Boolean(problem) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
           el("ol", { className: "how-to" },
-            el("li", {}, say("In NoirWallet open Settings, Developer Settings, and choose Testnet.", "Di NoirWallet buka Settings, Developer Settings, lalu pilih Testnet.")),
+            el("li", {}, say("In NoirWallet open the menu (☰), Settings, Developer Settings. Turn on Testnet Mode, press Enable & Restart, then unlock it.", "Di NoirWallet buka menu (☰), Settings, Developer Settings. Nyalakan Testnet Mode, tekan Enable & Restart, lalu buka kuncinya.")),
             el("li", {}, say("Copy your shielded address. It starts with utest1.", "Salin alamat privat lu. Depannya utest1.")),
             el("li", {}, say("Ask for 1 TAZ here: ", "Minta 1 TAZ di sini: "), ...TAZ_FAUCETS.flatMap((u, i) => [...(i ? [say(" or ", " atau ")] : []), el("a", { className: "tx", href: u, target: "_blank", rel: "noopener noreferrer" }, new URL(u).hostname)]), ".")))
       ];

@@ -48,7 +48,7 @@ export function explain(e: unknown, name: string): string {
     case "no-account": return say(`${name} has no BNB Chain account for this page. Add or pick one there, then try again.`, `${name} belum punya akun BNB Chain buat halaman ini. Tambah atau pilih dulu di sana, lalu coba lagi.`);
     case "chain": return say(`${name} did not switch to BNB Smart Chain Testnet. Switch it there, then try again.`, `${name} belum pindah ke BNB Smart Chain Testnet. Pindahkan dari dompetnya, lalu coba lagi.`);
     case "missing": return say("NoirWallet is not in this browser yet.", "NoirWallet belum ada di browser ini.");
-    case "mainnet": return say("NoirWallet is on Mainnet, so nothing was sent. In NoirWallet open Settings, Developer Settings, choose Testnet, then unlock it again.", "NoirWallet lagi di Mainnet, jadi nggak ada yang dikirim. Di NoirWallet buka Settings, Developer Settings, pilih Testnet, lalu buka kuncinya lagi.");
+    case "mainnet": return say("NoirWallet is on Mainnet, so nothing was sent. In NoirWallet open Settings, Developer Settings, turn on Testnet Mode, then unlock it again.", "NoirWallet lagi di Mainnet, jadi nggak ada yang dikirim. Di NoirWallet buka Settings, Developer Settings, nyalakan Testnet Mode, lalu buka kuncinya lagi.");
     default: return say(`${name} did not answer${said}. Open it from the browser toolbar, unlock it, then try again.`, `${name} nggak menjawab${said}. Buka dari pojok browser, masukkan sandinya, lalu coba lagi.`);
   }
 }
@@ -193,7 +193,7 @@ function zcashList(): HTMLElement[] {
         el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ${z.test ? "TAZ" : "ZEC"}` : say("Not synced yet", "Belum sinkron")))),
       el("p", {}, z.test
         ? say("Only shown to you, on this page. You can try the ZEC payment with test ZEC when you buy a ticket.", "Cuma kelihatan sama lu, di halaman ini. Pas beli tiket, lu bisa coba bayar pakai ZEC mainan.")
-        : say("Only shown to you, on this page. This wallet is on Mainnet. To try the payment without real money, switch it to Testnet in its Developer Settings.", "Cuma kelihatan sama lu, di halaman ini. Dompet ini lagi di Mainnet. Buat nyoba bayar tanpa uang asli, pindahkan ke Testnet di Developer Settings-nya.")),
+        : say("Only shown to you, on this page. This wallet is on Mainnet. To try the payment without real money, turn on Testnet Mode in its Developer Settings.", "Cuma kelihatan sama lu, di halaman ini. Dompet ini lagi di Mainnet. Buat nyoba bayar tanpa uang asli, nyalakan Testnet Mode di Developer Settings-nya.")),
       el("div", { className: "actions" }, danger(say("Disconnect", "Putuskan"), () => void wallets.disconnectZcash())),
     ];
   return [
