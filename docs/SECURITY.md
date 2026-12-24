@@ -9,7 +9,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 | Check | Result |
 |---|---|
 | Line-by-line reading of all six files, then an attack written for each part | 1 vulnerability and 2 design weaknesses found, all fixed |
-| Foundry tests | 67 of 67 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
+| Foundry tests | 69 of 69 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
 | Real zero-knowledge proofs in the claim tests | Generated with the official Semaphore 4.13 files, not mocked |
 | Slither 0.11 | No new problem. The warnings are explained below |
 | Mutation test: break one line, see if a test fails | 229 of 237 broken versions caught. The other 8 behave the same as the original |
