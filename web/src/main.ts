@@ -193,15 +193,20 @@ const dock = segmented(
   (i) => go(DOCK[i]!),
 );
 const sections = [...document.querySelectorAll<HTMLElement>("[data-scene]")];
+// Menu atas menandai bagian yang sedang dibaca.
+const links = [...document.querySelectorAll<HTMLAnchorElement>(".links a")];
+const HOME_OF: Record<string, string> = { how: "/#how", inside: "/#how", seen: "/#seen", audit: "/#audit" };
+const mark = (id: string) => links.forEach((a) => a.toggleAttribute("aria-current", a.getAttribute("href") === (HOME_OF[id] ?? id)));
 let queued = false;
 function onScroll() {
   queued = false;
-  if (view !== "landing") return;
+  if (view !== "landing") return mark(view === "docs" ? "/docs" : "");
   const current = sections.findLast((s) => s.getBoundingClientRect().top < innerHeight * 0.55) ?? sections[0]!;
   if (place !== current.dataset.scene) {
     place = current.dataset.scene!;
     sky();
   }
+  mark(current.id);
   followInside();
   followHow();
 }

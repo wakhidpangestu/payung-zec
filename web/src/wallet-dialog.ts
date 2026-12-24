@@ -256,6 +256,8 @@ export function startWalletUi() {
   const chip = () => chips.forEach((b) => {
     const a = wallets.account;
     b.classList.toggle("on", Boolean(a));
+    b.classList.toggle("wrong", Boolean(a) && !ready());
+    b.title = a ? short(a.address) : "";
     b.replaceChildren(...(a
       ? [pic(iconOf(a.from), "tiny"), el("span", {}, ready() ? short(a.address) : say("Wrong network", "Jaringan salah"))]
       : [el("span", {}, say("Connect wallet", "Sambungkan dompet"))]));
