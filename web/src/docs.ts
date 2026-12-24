@@ -125,7 +125,10 @@ const DOCS: { id: string; name: [string, string]; body: () => string }[] = [
   },
 ];
 
-/** Menu bagian untuk HP: rel garis tipis di tepi kanan. Diketuk buat buka daftarnya, atau ditahan dan digeser buat lompat. */
+/**
+ * Menu bagian: rel garis tipis di tepi kanan, daftarnya muncul di sebelahnya.
+ * Jari: ketuk buat buka, atau tahan dan geser buat lompat. Mouse: arahkan buat buka, klik buat lompat.
+ */
 function rail(nav: HTMLElement) {
   const links = [...nav.querySelectorAll("a")];
   const ticks = links.map(() => el("i"));
@@ -158,7 +161,7 @@ function rail(nav: HTMLElement) {
   };
 
   button.addEventListener("pointerdown", (e) => {
-    if (e.button) return;
+    if (e.button || e.pointerType === "mouse") return;
     button.setPointerCapture(e.pointerId);
     from = e.clientY;
     dragged = false;
@@ -166,6 +169,7 @@ function rail(nav: HTMLElement) {
     open(true);
   });
   button.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") return pick(under(e.clientY));
     if (from === null) return;
     if (Math.abs(e.clientY - from) > 6) dragged = true;
     if (dragged) pick(under(e.clientY));
@@ -180,14 +184,28 @@ function rail(nav: HTMLElement) {
     from = null;
     open(false);
   });
+  // Mouse boleh menyeberang dari rel ke daftarnya tanpa daftarnya keburu tutup.
+  let leaving = 0;
+  for (const part of [button, nav]) {
+    part.addEventListener("pointerenter", (e) => {
+      if (e.pointerType !== "mouse") return;
+      clearTimeout(leaving);
+      if (!isOpen()) open(true);
+    });
+    part.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse") leaving = window.setTimeout(() => open(false), 160);
+    });
+  }
   // Dari keyboard atau pembaca layar tidak ada gerakan jari, jadi klik saja yang datang.
   button.addEventListener("click", (e) => {
+    if ((e as PointerEvent).pointerType === "mouse") return links[picked]!.click();
     if (e.detail) return;
     open(!isOpen());
     if (isOpen()) links[current]!.focus({ preventScroll: true });
   });
   links.forEach((a, i) => {
     a.addEventListener("focus", () => isOpen() && pick(i));
+    a.addEventListener("pointermove", (e) => e.pointerType === "mouse" && pick(i));
     a.addEventListener("click", () => open(false));
   });
 
