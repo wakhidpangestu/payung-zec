@@ -310,22 +310,44 @@ export function startApp() {
 
   let chosen = ""; // isi file yang dipilih, menunggu sandi
   let chosenName = "";
+  async function take(f: File | undefined) {
+    if (!f || busy) return;
+    chosen = f.size < 20_000 ? await f.text().catch(() => "") : "";
+    chosenName = f.name;
+    if (chosen.includes('"locked"')) {
+      locked = true;
+      problem = "";
+      draw();
+      $("backup-open").focus();
+    } else void openFile(chosen, "");
+  }
+  // File boleh dijatuhkan di mana saja di halaman. Tanpa ini browser membuka filenya
+  // dan meninggalkan halaman, padahal tiket yang belum dibayar cuma ada di sini.
+  const zone = () => (open && !busy ? root.querySelector<HTMLElement>(".dropzone") : null);
+  const over = (on: boolean) => root.querySelector(".dropzone")?.classList.toggle("over", on);
+  let leaving = 0;
+  const hasFile = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+  addEventListener("dragover", (e) => {
+    if (!hasFile(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = zone() ? "copy" : "none";
+    if (!zone()) return;
+    over(true);
+    clearTimeout(leaving); // dragover terus berdatangan selama file masih di atas halaman
+    leaving = window.setTimeout(over, 600, false);
+  });
+  addEventListener("drop", (e) => {
+    if (!hasFile(e)) return;
+    e.preventDefault();
+    over(false);
+    if (zone()) void take(e.dataTransfer!.files[0]);
+  });
+  const canDrag = matchMedia("(hover: hover) and (pointer: fine)");
   function opener() {
     const file = el("input", { type: "file", id: "backup-file", accept: ".json,application/json", className: "visually-hidden" });
-    file.addEventListener("change", async () => {
-      const f = file.files?.[0];
-      if (!f) return;
-      chosen = f.size < 20_000 ? await f.text() : "";
-      chosenName = f.name;
-      if (chosen.includes('"locked"')) {
-        locked = true;
-        problem = "";
-        draw();
-        $("backup-open").focus();
-      } else void openFile(chosen, "");
-    });
+    file.addEventListener("change", () => void take(file.files?.[0]));
     const parts: HTMLElement[] = [
-      el("label", { className: "dropzone" }, file, el("b", {}, chosenName || say("Choose the file", "Pilih filenya")), el("span", {}, fileName())),
+      el("label", { className: "dropzone" }, file, el("b", {}, chosenName || (canDrag.matches ? say("Drop the file here, or click to choose", "Taruh filenya di sini, atau klik buat pilih") : say("Choose the file", "Pilih filenya"))), el("span", {}, fileName())),
     ];
     if (chosen.includes('"locked"'))
       parts.push(el("form", { className: "inline", onsubmit: (e: Event) => {
