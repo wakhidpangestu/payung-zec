@@ -55,12 +55,13 @@ export function startApp() {
   let status: Status | null = null;
   let locked = false;
   let crash = true;
-  let together = false;
+  let together = true;
   let to = "";
   let busy = "";
   let problem = "";
   let collected: Paid[] = [];
-  let sentTo = "";
+  let sentTo = new Set<string>();
+  let news = ""; // kabar baik di bawah tombol
   let withZec = false; // bayar lewat langkah ZEC
   let offer: Quote | "asking" | "none" | null = null;
   let zecTx = "";
@@ -74,7 +75,7 @@ export function startApp() {
 
   function go(next: Step) {
     step = next;
-    busy = problem = "";
+    busy = problem = news = "";
     draw();
     root.focus({ preventScroll: true });
     if (root.getBoundingClientRect().top < 80) root.scrollIntoView({ block: "start" });
@@ -156,6 +157,7 @@ export function startApp() {
       offer = null;
       zecTx = "";
       collected = [];
+      sentTo = new Set();
       go("save");
     } catch (e) {
       fail(e, say("Your browser could not make the codes. Try a newer browser.", "Browser lu nggak bisa bikin kodenya. Coba browser yang lebih baru."));
@@ -235,6 +237,7 @@ export function startApp() {
   function resume() {
     status = null;
     collected = [];
+    sentTo = new Set();
     go("wait");
     void poll();
   }
@@ -314,15 +317,22 @@ export function startApp() {
   async function collect() {
     const goal = live ? to.trim() : randomAddress();
     if (!/^0x[0-9a-fA-F]{40}$/.test(goal)) return fail("alamat", say("That is not a BNB Chain address. It starts with 0x and has 42 characters.", "Itu bukan alamat BNB Chain. Depannya 0x dan panjangnya 42 karakter."));
-    collected = [];
-    sentTo = goal;
+    news = "";
     try {
-      await driver.collect(ticket!.batch, ticket!.left, goal, together, told, (done, list) => {
+      // Satu-satu berarti satu tiket per klik, supaya alamat dan akunnya bisa diganti di antaranya.
+      const now = live && !together ? ticket!.left.slice(0, 1) : ticket!.left;
+      await driver.collect(ticket!.batch, now, goal, told, (done, list) => {
+        sentTo.add(goal);
         collected.push(...list);
         remember({ batch: ticket!.batch, left: ticket!.left.filter((k) => !done.includes(k)) });
       });
-      go("done");
       void board();
+      const more = ticket!.left.length;
+      if (!live || !more) return go("done");
+      to = "";
+      go("collect");
+      news = say(`Paid. ${more} ${more > 1 ? "tickets" : "ticket"} left.`, `Cair. Sisa ${more} tiket.`);
+      draw();
     } catch (e) {
       fail(e, why(e, say("Not everything was collected. Your tickets are still safe. Try again.", "Belum semuanya keambil. Tiket lu masih aman. Coba lagi.")));
     }
@@ -333,6 +343,7 @@ export function startApp() {
     mine = [];
     ticket = status = null;
     collected = [];
+    sentTo = new Set();
     to = "";
     go("choose");
   }
@@ -567,18 +578,20 @@ export function startApp() {
       input.addEventListener("input", check);
       check();
       const how = el("div", { className: "seg", role: "radiogroup", ariaLabel: say("How to collect", "Cara ambil") });
-      if (left > 1) queueMicrotask(() => segmented(how, () => [say("One by one", "Satu-satu"), say("All at once", "Sekaligus")], (i) => {
-        together = i === 1;
-        note.textContent = howText();
-      }, together ? 1 : 0));
+      if (left > 1) queueMicrotask(() => segmented(how, () => [say("All at once", "Sekaligus"), say("One by one", "Satu-satu")], (i) => {
+        together = i === 0;
+        news = "";
+        keepFocus(root, draw);
+      }, together ? 0 : 1));
+      const now = together ? left : 1;
       const howText = () => together
-        ? say("One signature, but everyone sees these tickets have one owner.", "Satu tanda tangan, tapi semua orang tahu tiket ini punya satu orang.")
-        : say(`${left} signatures. The tickets look unrelated if you also space them out.`, `${left} tanda tangan. Tiketnya kelihatan nggak berhubungan, apalagi kalau dikasih jeda.`);
+        ? say(`One signature for all ${left}. Everyone can see that these tickets have one owner.`, `Satu tanda tangan buat ${left} tiket. Semua orang bisa lihat tiket ini punya satu orang.`)
+        : say("One ticket per click. To keep them apart, use a new address and another account for each, with some time in between.", "Satu tiket tiap klik. Biar nggak nyambung, tiap tiket pakai alamat baru dan akun lain, kasih jeda juga.");
       const note = p(howText(), "note");
       return [
         ...head, goal, hint,
         ...(left > 1 ? [how, note] : []),
-        ...signing(button(say(`Collect ${usd(each * left, 2)}`, `Ambil ${usd(each * left, 2)}`), () => withWallet(collect)),
+        ...signing(button(say(`Collect ${usd(each * now, 2)}`, `Ambil ${usd(each * now, 2)}`), () => withWallet(collect)),
           button(say("Use an example address", "Pakai alamat contoh"), () => { input.value = randomAddress(); check(); }, false)),
       ];
     },
@@ -594,12 +607,13 @@ export function startApp() {
         p(live ? say("The contract checked the proofs and paid. This is all it learned:", "Kontraknya sudah ngecek buktinya dan bayar. Yang dia tahu cuma ini:")
           : say("The proofs are real and were checked in your browser. This is all the contract would learn:", "Buktinya asli dan sudah dicek di browser. Yang bakal diketahui kontrak cuma ini:")),
         el("dl", { className: "facts small" },
-          row(say("Sent to", "Dikirim ke"), live ? el("a", { href: `${SCAN}/address/${sentTo}`, target: "_blank", rel: "noopener noreferrer" }, short(sentTo)) : short(sentTo)),
+          row(say("Sent to", "Dikirim ke"), sentTo.size > 1 ? say(`${sentTo.size} addresses`, `${sentTo.size} alamat`) : live ? el("a", { href: `${SCAN}/address/${[...sentTo][0]}`, target: "_blank", rel: "noopener noreferrer" }, short([...sentTo][0]!)) : short([...sentTo][0]!)),
           row(say("Per ticket", "Per tiket"), usd(each, 2)),
           ...(first ? [row(say("Used-ticket mark", "Tanda sudah dipakai"), short(first.nullifier))] : []),
           row(say("Which ticket", "Tiket yang mana"), say(`One of ${status?.tickets}`, `Satu dari ${status?.tickets}`), "hidden")),
         ...(links.length ? [el("div", { className: "actions" }, el("span", { className: "label" }, say("On BscScan", "Di BscScan")),
           ...links.map((h, i) => tx(h, say(`payout ${i + 1}`, `pencairan ${i + 1}`))))] : []),
+        ...(live && ticket && ticket.keys.length > collected.length ? [p(say(`Your other ${ticket.keys.length - collected.length} from this batch were collected earlier.`, `${ticket.keys.length - collected.length} tiket lu yang lain di rombongan ini sudah diambil sebelumnya.`), "note")] : []),
         actions(button(say("Start over", "Ulang dari awal"), reset)),
       ];
     },
@@ -627,7 +641,7 @@ export function startApp() {
       line.textContent = busy;
       line.className = "status";
       root.querySelectorAll("button, input, textarea").forEach((b) => b.toggleAttribute("disabled", true));
-    } else root.replaceChildren(...views[step](), el("p", { className: problem ? "status bad" : "status", role: "status" }, problem || busy));
+    } else root.replaceChildren(...views[step](), el("p", { className: problem ? "status bad" : "status", role: "status" }, problem || busy || news));
     fan();
     tick();
   }

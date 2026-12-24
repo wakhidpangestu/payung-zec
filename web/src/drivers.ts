@@ -24,8 +24,8 @@ export interface Driver {
   status(batch: number): Promise<Status>;
   /** `ratio`: harga akhir dibagi harga awal. */
   finish(batch: number, ratio: number, told: Told): Promise<void>;
-  /** Buktikan dan ambil. `paid` dipanggil setiap ada tiket yang sudah cair. */
-  collect(batch: number, keys: string[], to: string, together: boolean, told: Told, paid: (keys: string[], p: Paid[]) => void): Promise<void>;
+  /** Buktikan dan ambil dalam satu transaksi. `paid` dipanggil setiap ada tiket yang sudah cair. */
+  collect(batch: number, keys: string[], to: string, told: Told, paid: (keys: string[], p: Paid[]) => void): Promise<void>;
   find(commitments: string[]): Promise<number | null>;
   /** Tiket yang belum pernah diambil, menurut kontrak. */
   unused(batch: number, keys: string[]): Promise<string[]>;
@@ -70,7 +70,7 @@ export function practiceDriver(): Driver {
     async finish(_, r) {
       ratio = r;
     },
-    async collect(batch, keys, to, _, told, paid) {
+    async collect(batch, keys, to, told, paid) {
       for (const [i, key] of keys.entries()) {
         told(making(i + 1, keys.length));
         const proof = await prove(key, members, to, 97n, EXAMPLE, batch, told);
@@ -96,7 +96,7 @@ export async function testnetDriver(): Promise<Driver> {
     return { address: account.address, provider: account.from.provider };
   };
   const steps = (told: Told) => (stage: "sign" | "mine") =>
-    told(stage === "sign" ? say("Sign in your wallet", "Tanda tangan di dompet lu") : say("Sent. Waiting for the network", "Terkirim. Nunggu jaringan"));
+    told(stage === "sign" ? say("Confirm once in your wallet", "Klik Confirm sekali di dompet lu") : say("Sent. Waiting for the network", "Terkirim. Nunggu jaringan"));
   const shape = (b: Batch): Status => ({ id: b.id, phase: b.phase, until: b.until, tickets: b.tickets, payout: b.payout });
   return {
     network: "bsc-testnet",
@@ -109,24 +109,18 @@ export async function testnetDriver(): Promise<Driver> {
       told(say("Checking the final price", "Ngecek harga akhir"));
       await chain.finish(signer(), batch, ratio, steps(told));
     },
-    async collect(batch, keys, to, together, told, paid) {
+    async collect(batch, keys, to, told, paid) {
       const members = await chain.getMembers(batch);
       const all: { key: string; proof: Awaited<ReturnType<typeof prove>> }[] = [];
-      const pay = async (list: typeof all) => {
-        const tx = await chain.claim(signer(), batch, to as Address, list.map((x) => x.proof), steps(told));
-        paid(list.map((x) => x.key), list.map((x) => ({ tx, nullifier: x.proof.nullifier })));
-      };
       for (const [i, key] of keys.entries()) {
         told(making(i + 1, keys.length));
         const proof = await prove(key, members, to, 97n, pool, batch, told);
-        if (await chain.isUsed(batch, proof.nullifier)) {
-          paid([key], [{ nullifier: proof.nullifier }]); // sudah diambil sebelumnya, dari perangkat lain misalnya
-          continue;
-        }
-        if (together) all.push({ key, proof });
-        else await pay([{ key, proof }]);
+        if (await chain.isUsed(batch, proof.nullifier)) paid([key], [{ nullifier: proof.nullifier }]); // sudah diambil sebelumnya, dari perangkat lain misalnya
+        else all.push({ key, proof });
       }
-      if (all.length) await pay(all);
+      if (!all.length) return;
+      const tx = await chain.claim(signer(), batch, to as Address, all.map((x) => x.proof), steps(told));
+      paid(all.map((x) => x.key), all.map((x) => ({ tx, nullifier: x.proof.nullifier })));
     },
     find: (commitments) => chain.findBatch(commitments[0]!),
     async unused(batch, keys) {
