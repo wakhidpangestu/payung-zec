@@ -74,12 +74,55 @@ contract ZecDeskTest is Base {
         desk.buyWithZec(o, TXID, zats + 1, sig);
     }
 
+    function test_ConfirmationIsTiedToOneContractAndChain() public {
+        PayungPool.Order memory o = _order(_fake(1, 1));
+        uint64 zats = desk.zecPrice(1);
+        bytes memory sig = _sign(WATCHER_PK, o, TXID, zats);
+        ZecDesk other = new ZecDesk(money, semaphore, vm.addr(WATCHER_PK), ZEC_KEY);
+        vm.expectRevert(ZecDesk.NotFromWatcher.selector);
+        other.buyWithZec(o, TXID, zats, sig);
+        vm.chainId(98);
+        vm.expectRevert(ZecDesk.NotFromWatcher.selector);
+        desk.buyWithZec(o, TXID, zats, sig);
+    }
+
     function test_UnderpaymentIsRefused() public {
         PayungPool.Order memory o = _order(_fake(1, 5));
         uint64 zats = desk.zecPrice(5) - 1;
         bytes memory sig = _sign(WATCHER_PK, o, TXID, zats);
         vm.expectRevert(ZecDesk.NotEnoughZec.selector);
         desk.buyWithZec(o, TXID, zats, sig);
+    }
+
+    /// Kode publik kelihatan semua orang dan testnet memberi tiket gratis, jadi kodenya bisa disalin.
+    /// Tiket aslinya tetap cair, dan salinannya cuma bisa dicairkan pemilik kode rahasianya.
+    function test_CopiedCodesInALaterBatchLeaveTheTicketAlone() public {
+        uint256[] memory c = _realTickets("zec", 1);
+        PayungPool.Order memory o = _order(c);
+        uint256 id = _payZec(o);
+        vm.warp(block.timestamp + 61);
+        o.maxPremium += 1;
+        assertEq(desk.buy(o), id + 1);
+
+        vm.warp(block.timestamp + 3 minutes);
+        desk.finish(id, 430e8);
+        address to = makeAddr("alamat baru");
+        ISemaphore.SemaphoreProof memory p = _proof("zec", 0, id, to, address(0), 0, c);
+        pool.claim(id, to, address(0), 0, p);
+        assertEq(money.balanceOf(to), pool.payoutFor(728.3e8, 430e8));
+    }
+
+    function test_FullBatchOnlyDelaysAZecPayment() public {
+        for (uint256 i; i < 3; ++i) desk.buy(_order(_fake(100 + i, 10)));
+        desk.buy(_order(_fake(200, 1)));
+        desk.buy(_order(_fake(201, 1)));
+        PayungPool.Order memory o = _order(_fake(1, 1));
+        uint64 zats = desk.zecPrice(1);
+        bytes memory sig = _sign(WATCHER_PK, o, TXID, zats);
+        vm.expectRevert(PayungPool.SoldOut.selector);
+        desk.buyWithZec(o, TXID, zats, sig);
+        vm.warp(block.timestamp + 61);
+        assertEq(desk.buyWithZec(o, TXID, zats, sig), 2);
     }
 
     function test_PriceRoundsUp() public view {

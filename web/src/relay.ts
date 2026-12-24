@@ -36,4 +36,5 @@ export async function ask<T>(job: "ticket" | "claim" | "finish", input: Record<s
 export type TicketState =
   | { state: "waiting" }
   | { state: "short"; zcashTx: string; zats: string }
-  | { state: "ticket"; tx?: string; zcashTx?: string };
+  | { state: "confirming"; zcashTx: string; confirmations: number; needed: number }
+  | { state: "ticket"; tx?: string; zcashTx?: string; batch?: number };
