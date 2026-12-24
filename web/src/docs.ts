@@ -130,7 +130,7 @@ export function showDocs(part: string) {
   if (!built) {
     built = true;
     render(() => {
-      const nav = el("nav", { className: "toc", ariaLabel: say("Docs", "Dokumen") }, ...DOCS.map((d) => el("a", { href: `#/docs/${d.id}` }, say(...d.name))));
+      const nav = el("nav", { className: "toc", ariaLabel: say("Docs", "Dokumen") }, ...DOCS.map((d) => el("a", { href: `/docs/${d.id}` }, say(...d.name))));
       const pages = DOCS.map((d) => {
         const page = el("section", { id: `doc-${d.id}` }, el("h2", {}, say(...d.name)));
         const body = el("div", { className: "prose" });
@@ -141,7 +141,7 @@ export function showDocs(part: string) {
       $("docs").replaceChildren(el("div", { className: "wrap" }, el("h1", { className: "page" }, say("How Payung works.", "Cara kerja Payung.")), el("div", { className: "book" }, nav, el("article", {}, ...pages))));
       const spy = new IntersectionObserver((list) => {
         for (const e of list) if (e.isIntersecting)
-          nav.querySelectorAll("a").forEach((a) => a.toggleAttribute("aria-current", a.hash.endsWith(e.target.id.slice(4))));
+          nav.querySelectorAll("a").forEach((a) => a.toggleAttribute("aria-current", a.pathname.endsWith(`/${e.target.id.slice(4)}`)));
       }, { rootMargin: "-20% 0px -70% 0px" });
       pages.forEach((p) => spy.observe(p));
     });

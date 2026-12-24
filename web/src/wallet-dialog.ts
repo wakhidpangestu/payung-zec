@@ -37,7 +37,7 @@ let view: View = { at: "list" };
 let stop = new AbortController();
 let gas: { address: string; value: number } | null = null;
 
-const logo = (file: string) => new URL(`wallets/${file}`, document.baseURI).href;
+const logo = (file: string) => new URL(`/wallets/${file}`, location.origin).href;
 const iconOf = (w: Found) => w.icon ?? (KNOWN.find((k) => k.id === w.id) ? logo(`${KNOWN.find((k) => k.id === w.id)!.logo}.svg`) : undefined);
 
 export function explain(e: unknown, name: string): string {

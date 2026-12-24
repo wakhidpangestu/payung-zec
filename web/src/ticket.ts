@@ -125,7 +125,7 @@ export function proofFiles(onProgress: (part: number) => void) {
   let done = 0;
   let failed = false;
   async function get(name: string) {
-    const response = await fetch(new URL(`zk/${name}`, document.baseURI));
+    const response = await fetch(new URL(`/zk/${name}`, location.origin));
     if (!response.ok || !response.body) throw new Error(`${name}: ${response.status}`);
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     for (const reader = response.body.getReader(); ; ) {

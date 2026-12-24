@@ -2,7 +2,7 @@ import { closes, COVER, dateOf, FLOOR, payout, premium, spot, today } from "./pr
 import { startApp } from "./app.ts";
 import { startAudit } from "./audit.ts";
 import { startOnchain } from "./onchain.ts";
-import { startRouter, type ViewName } from "./router.ts";
+import { go, startRouter, type ViewName } from "./router.ts";
 import { createScene } from "./scene.ts";
 import { startStorm } from "./storm.ts";
 import { startWalletUi } from "./wallet-dialog.ts";
@@ -186,14 +186,11 @@ render(() => {
 
 // ---------------------------------------------------------------- gulir dan navigasi
 
-const DOCK = ["#home", "#/app", "#/docs"];
+const DOCK = ["/", "/app", "/docs"];
 const dock = segmented(
   $("dock"),
   () => [say("Umbrella", "Payung"), say("Ticket", "Tiket"), say("Docs", "Dokumen")],
-  (i) => {
-    if (i || view !== "landing") location.hash = DOCK[i]!;
-    else scrollTo({ top: 0, behavior: calm.matches ? "auto" : "smooth" });
-  },
+  (i) => go(DOCK[i]!),
 );
 const sections = [...document.querySelectorAll<HTMLElement>("[data-scene]")];
 let queued = false;

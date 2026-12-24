@@ -1,7 +1,7 @@
 {
   "name": "Payung ZEC",
   "short_name": "Payung",
-  "start_url": "./#/app",
+  "start_url": "/app",
   "display": "standalone",
   "background_color": "#07080a",
   "theme_color": "#07080a",

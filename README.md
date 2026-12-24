@@ -10,7 +10,7 @@ Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: i
 
 **Live app: https://payung-zec.vercel.app**
 
-- **Practice mode** needs no wallet. [Open the app](https://payung-zec.vercel.app/#/app) and choose Practice.
+- **Practice mode** needs no wallet. [Open the app](https://payung-zec.vercel.app/app) and choose Practice.
 - **BSC Testnet** needs a wallet and a little free test BNB for gas. The contract gives you the test dollars. A round takes three minutes: one minute of sale, then two minutes that stand for seven days.
 
 ## What is in here
