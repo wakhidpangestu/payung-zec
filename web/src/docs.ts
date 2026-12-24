@@ -125,12 +125,98 @@ const DOCS: { id: string; name: [string, string]; body: () => string }[] = [
   },
 ];
 
+/** Menu bagian untuk HP: rel garis tipis di tepi kanan. Diketuk buat buka daftarnya, atau ditahan dan digeser buat lompat. */
+function rail(nav: HTMLElement) {
+  const links = [...nav.querySelectorAll("a")];
+  const ticks = links.map(() => el("i"));
+  const button = el("button", { type: "button", className: "rail" },
+    el("b", { ariaHidden: "true" }, "1"), el("span", { ariaHidden: "true" }, ...ticks), el("b", { ariaHidden: "true" }, String(links.length)));
+  button.setAttribute("aria-controls", nav.id);
+  button.setAttribute("aria-expanded", "false");
+  const track = button.querySelector("span")!;
+  let current = 0;
+  let picked = 0;
+  let from: number | null = null; // titik awal jari di rel
+  let dragged = false;
+  let wasOpen = false;
+
+  const isOpen = () => nav.classList.contains("open");
+  const pick = (i: number) => {
+    picked = i;
+    links.forEach((a, n) => a.style.setProperty("--far", String(Math.min(Math.abs(n - i), 3))));
+    links.forEach((a, n) => a.classList.toggle("near", n === i));
+    ticks.forEach((t, n) => t.classList.toggle("on", n === i));
+  };
+  const open = (yes: boolean) => {
+    nav.classList.toggle("open", yes);
+    button.setAttribute("aria-expanded", String(yes));
+    pick(current);
+  };
+  const under = (y: number) => {
+    const box = track.getBoundingClientRect();
+    return Math.min(links.length - 1, Math.max(0, Math.floor(((y - box.top) / box.height) * links.length)));
+  };
+
+  button.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    button.setPointerCapture(e.pointerId);
+    from = e.clientY;
+    dragged = false;
+    wasOpen = isOpen();
+    open(true);
+  });
+  button.addEventListener("pointermove", (e) => {
+    if (from === null) return;
+    if (Math.abs(e.clientY - from) > 6) dragged = true;
+    if (dragged) pick(under(e.clientY));
+  });
+  button.addEventListener("pointerup", () => {
+    if (from === null) return;
+    from = null;
+    if (dragged) links[picked]!.click();
+    else if (wasOpen) open(false);
+  });
+  button.addEventListener("pointercancel", () => {
+    from = null;
+    open(false);
+  });
+  // Dari keyboard atau pembaca layar tidak ada gerakan jari, jadi klik saja yang datang.
+  button.addEventListener("click", (e) => {
+    if (e.detail) return;
+    open(!isOpen());
+    if (isOpen()) links[current]!.focus({ preventScroll: true });
+  });
+  links.forEach((a, i) => {
+    a.addEventListener("focus", () => isOpen() && pick(i));
+    a.addEventListener("click", () => open(false));
+  });
+
+  return {
+    button,
+    show(i: number) {
+      current = i;
+      button.ariaLabel = say(`Sections. You are at ${i + 1} of ${links.length}: ${DOCS[i]!.name[0]}`, `Daftar bagian. Lu di ${i + 1} dari ${links.length}: ${DOCS[i]!.name[1]}`);
+      links.forEach((a, n) => (n === i ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+      if (!isOpen()) pick(i);
+    },
+    close(refocus = false) {
+      if (!isOpen()) return;
+      open(false);
+      if (refocus) button.focus({ preventScroll: true });
+    },
+    has: (at: Node) => button.contains(at) || nav.contains(at),
+  };
+}
+
 let built = false;
 export function showDocs(part: string) {
   if (!built) {
     built = true;
+    let menu: ReturnType<typeof rail> | undefined;
+    let spy: IntersectionObserver | undefined;
+    document.addEventListener("pointerdown", (e) => menu?.has(e.target as Node) || menu?.close());
+    document.addEventListener("keydown", (e) => e.key === "Escape" && menu?.close(true));
     render(() => {
-      const nav = el("nav", { className: "toc", ariaLabel: say("Docs", "Dokumen") }, ...DOCS.map((d) => el("a", { href: `/docs/${d.id}` }, say(...d.name))));
       const pages = DOCS.map((d) => {
         const page = el("section", { id: `doc-${d.id}` }, el("h2", {}, say(...d.name)));
         const body = el("div", { className: "prose" });
@@ -138,12 +224,18 @@ export function showDocs(part: string) {
         page.append(body);
         return page;
       });
-      $("docs").replaceChildren(el("div", { className: "wrap" }, el("h1", { className: "page" }, say("How Payung works.", "Cara kerja Payung.")), el("div", { className: "book" }, nav, el("article", {}, ...pages))));
-      const spy = new IntersectionObserver((list) => {
-        for (const e of list) if (e.isIntersecting)
-          nav.querySelectorAll("a").forEach((a) => a.toggleAttribute("aria-current", a.pathname.endsWith(`/${e.target.id.slice(4)}`)));
+      const nav = el("nav", { className: "toc", id: "docs-toc", ariaLabel: say("Docs", "Dokumen") }, ...DOCS.map((d, i) =>
+        el("a", { href: `/docs/${d.id}` }, say(...d.name), el("small", {}, el("span", {}, pages[i]!.querySelector("p, li")?.textContent ?? "")))));
+      const next = (menu = rail(nav));
+      $("docs").replaceChildren(
+        el("div", { className: "wrap" }, el("h1", { className: "page" }, say("How Payung works.", "Cara kerja Payung.")), el("div", { className: "book" }, nav, el("article", {}, ...pages))),
+        next.button);
+      next.show(0);
+      spy?.disconnect();
+      spy = new IntersectionObserver((list) => {
+        for (const e of list) if (e.isIntersecting) next.show(pages.indexOf(e.target as HTMLElement));
       }, { rootMargin: "-20% 0px -70% 0px" });
-      pages.forEach((p) => spy.observe(p));
+      pages.forEach((p) => spy!.observe(p));
     });
   }
   if (part) document.getElementById(`doc-${part}`)?.scrollIntoView();
