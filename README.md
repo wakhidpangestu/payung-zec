@@ -70,7 +70,7 @@ All 21 tickets were ours. It shows how a payout hides among many tickets, not a 
 
 ## Run it
 
-You need Node.js 22 and [Foundry](https://getfoundry.sh).
+You need Node.js 22.18 or newer and [Foundry](https://getfoundry.sh).
 
 The web app:
 
@@ -90,6 +90,10 @@ Practice mode, wallet purchases and the proof page work on a local copy as they 
 
 ## Build on it
 
+Payung connects to NoirWallet through its [Zcash Wallet Adapter](https://github.com/NoirWallet/zcash-wallet-adapter), and any Zcash testnet wallet can pay the same address. The adapter has been tested with a mock wallet, not yet with the real extension.
+
+**[Integration guide](docs/INTEGRATION.md)**: the full steps for wallets and apps. To try it without a key or a wallet, run `npm run example` in `web/`. It makes a ticket, asks the contract for its Zcash address and price, and asks the server for the payment status.
+
 Any app or wallet can sell a Payung ticket for ZEC. The contracts take the order from anyone:
 
 1. Make the ticket codes ([Semaphore](https://semaphore.pse.dev) identities) and build the order. `web/src/ticket-worker.ts` makes the codes and `web/src/chain.ts` builds the order.
@@ -101,4 +105,4 @@ Any app or wallet can sell a Payung ticket for ZEC. The contracts take the order
 
 ## Credits
 
-[Zelay](https://github.com/samraddhsingh20/zelay-bnb) (MIT) for the Solidity code that reads Zcash headers and transactions, in `contracts/src/zcash`. [Semaphore](https://semaphore.pse.dev) for the proofs, [OpenZeppelin Contracts](https://www.openzeppelin.com/contracts), [Pyth](https://pyth.network) for prices, [viem](https://viem.sh). BNB Chain wallet icons come from [RainbowKit](https://github.com/rainbow-me/rainbowkit) (MIT), Zcash wallet icons from each project's own repository. All names and logos belong to their owners.
+[Zelay](https://github.com/samraddhsingh20/zelay-bnb) (MIT) for the Solidity code that reads Zcash headers and transactions, in `contracts/src/zcash`. [Semaphore](https://semaphore.pse.dev) for the proofs, [OpenZeppelin Contracts](https://www.openzeppelin.com/contracts), [Pyth](https://pyth.network) for prices, [viem](https://viem.sh), NoirWallet's [Zcash Wallet Adapter](https://github.com/NoirWallet/zcash-wallet-adapter). BNB Chain wallet icons come from [RainbowKit](https://github.com/rainbow-me/rainbowkit) (MIT), Zcash wallet icons from each project's own repository. All names and logos belong to their owners.
