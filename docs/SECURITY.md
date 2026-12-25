@@ -15,6 +15,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 | Mutation test: break one line, see if a test fails | 252 of 261 broken versions caught. The other 9 behave the same as the original |
 | Browser tests on a local chain with a simulated Zcash node | Payment with test ZEC through to payout, reopening a file, closing the page after paying, and 10 screen size and language combinations |
 | Full round on BSC Testnet | Two purchases, one settlement, two payouts to new addresses, second use of a ticket refused |
+| Real test ZEC, live site | One ticket paid on Zcash Testnet from a shielded balance, confirmed by the live server, settled and paid out on BSC Testnet. See [Deployment](#deployment) |
 | Source code match | Sourcify: exact match for 6 of 6, see [Deployment](#deployment). Not yet submitted to BscScan |
 
 ## Found and fixed
@@ -153,5 +154,16 @@ The first round, run by the deploy script:
 | Payout to another new address | [`0x191f39d0…`](https://testnet.bscscan.com/tx/0x191f39d0488dc8a40a23ad5deef423d059d50d596148a3f669352606759bbc83) |
 
 The tickets in this round were paid with pretend dollars. The script also tried to use a ticket twice, and the contract refused it.
+
+On 25 December one ticket was bought with real test ZEC on the live site, using a new wallet and no BNB:
+
+| Step | Transaction |
+| --- | --- |
+| 0.00300701 TAZ paid from a shielded balance, Zcash block 4783653 | [`31f4266a…`](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c) |
+| Ticket made in batch 2, after three confirmations | [`0xf5f28377…`](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887) |
+| End price, 9.469 tUSDT per ticket | [`0x3c36b04c…`](https://testnet.bscscan.com/tx/0x3c36b04c4dc55c03959882d15ccc3c9f8c9135d2d5a679fdaaed9bce3f06be18) |
+| Payout to a new address, sent by the server | [`0xcd24bf80…`](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424) |
+
+It was the only ticket in that batch, so this round shows that the payment works, not that it hides anyone. The end price was a test price chosen through the site.
 
 The first version, from 24 December, had no ZEC payments. Its addresses and first round are in [`deployments/old/bsc-testnet-1.json`](../deployments/old/bsc-testnet-1.json).
