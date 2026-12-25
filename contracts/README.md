@@ -9,8 +9,10 @@
 | `src/TestnetPriceSource.sol` | Pretend price, refuses BNB Chain mainnet |
 | `src/TestnetDesk.sol` | Testnet only: lets anyone run a full round |
 | `src/ZecDesk.sol` | Testnet only: the same, plus tickets paid with test ZEC |
+| `src/ZecProofDesk.sol` | Testnet only, **not deployed**: checks the Zcash payment itself, with no server |
+| `src/zcash/` | Zcash header chain and transaction reader from [Zelay](https://github.com/samraddhsingh20/zelay-bnb) at commit `435d730` (MIT). One line in `Blake2b.sol` is ours |
 
-Deployed on BSC Testnet. **Not audited by an outside firm.** Read [`../docs/SECURITY.md`](../docs/SECURITY.md) before using any of this.
+Everything else is deployed on BSC Testnet. **Not audited by an outside firm.** Read [`../docs/SECURITY.md`](../docs/SECURITY.md) before using any of this.
 
 ## Tests
 
@@ -21,6 +23,8 @@ npm install
 git clone --depth 1 https://github.com/foundry-rs/forge-std lib/forge-std
 forge test
 ```
+
+`src/zcash` is compiled with `via_ir`. The other contracts keep the settings they were deployed with, so their bytecode still matches.
 
 `ffi` is on because the claim tests build real Semaphore proofs through `script-ffi/prove.cjs`.
 
