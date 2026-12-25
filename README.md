@@ -6,13 +6,23 @@ You pay a small fixed price today. If ZEC ends the week more than 20% down, each
 
 Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: it runs on BSC Testnet with pretend money and a pretend price, and no outside firm has audited it.
 
+**Watch:** [pitch, 2:42](https://youtu.be/ZPVyGJHTf3I) · [demo of one full round on the live site, 1:55](https://youtu.be/y-gSUEriKuw)
+
+## The problem, and why ZEC and BNB Chain
+
+**The problem.** In June 2026 ZEC closed at $610 and seven days later at $430. Protection against that exists on public chains, but it shows everyone what you hold, what you paid and what you got back. People who chose a private coin should not have to give that up.
+
+**What ZEC does here.** You pay for a ticket from a shielded ZEC balance. Each order gets its own Zcash address, worked out by the contract, so the payment can be checked without naming the sender.
+
+**What BNB Chain does here.** Zcash has no smart contracts. BNB Chain holds the reserve, applies the payout rule and checks the zero-knowledge proof. In return it gets a reason for ZEC holders to use it: a product that pays out there and that they can pay for in ZEC.
+
 ## For judges
 
 Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs no wallet. Your browser reads two finished rounds from public nodes, one of them paid with test ZEC, replays two attacks and shows the contract's answers. `cd web && npm install && npm run check` does the same in a terminal.
 
 | ZEC track criterion | Where to look |
 |---|---|
-| It works | A shielded payment with test ZEC became a ticket and paid out to a new address: [Zcash](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). The [proof page](https://payung-zec.vercel.app/proof) checks it live |
+| It works | [Watch the demo](https://youtu.be/y-gSUEriKuw). A shielded payment with test ZEC became a ticket and paid out to a new address: [Zcash](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). The [proof page](https://payung-zec.vercel.app/proof) checks it live |
 | Use of ZEC | A holder pays for protection from a shielded balance. Every order has its own Zcash address, made by the contract. [How it works](docs/ARCHITECTURE.md#a-zec-payment-on-testnet) |
 | Value for BNB Chain | Zcash has no smart contracts to hold a reserve or pay by rule. BNB Chain does that part, and checks the zero-knowledge proof at payout |
 | Ease of use | [Practice mode](https://payung-zec.vercel.app/app) runs a whole round in the browser. Phone and desktop, English and Indonesian |
@@ -33,7 +43,7 @@ Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs n
 | `contracts/` | Solidity contracts, 113 Foundry tests (80 for the deployed contracts), deploy script |
 | `web/` | Web app in English and Indonesian |
 | `docs/ARCHITECTURE.md` | How the parts fit together |
-| `docs/SECURITY.md` | Our review, what we fixed, what can still go wrong |
+| `docs/SECURITY.md` | Our own review: 11 findings and their fixes, and what can still go wrong |
 | `deployments/bsc-testnet.json` | Addresses, verification and the first full round |
 | `logo/` | Logo files |
 
@@ -48,11 +58,27 @@ The other four are in [`docs/SECURITY.md`](docs/SECURITY.md#deployment). All six
 
 A full round paid with real test ZEC, made on the live site on 25 December 2026: [payment on Zcash Testnet](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [end price](https://testnet.bscscan.com/tx/0x3c36b04c4dc55c03959882d15ccc3c9f8c9135d2d5a679fdaaed9bce3f06be18), [payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). It was the only ticket in its batch, so it proves the route, not the privacy.
 
+The round in the demo video, made the same evening with 21 tickets in the batch:
+
+| Step | Transaction |
+|---|---|
+| Payment on Zcash Testnet | [`9bf7dacc…63bc66`](https://testnet.zcashexplorer.app/transactions/9bf7daccf3ae6d8d82d28ad1526f9f6cefd99b711b8280b90064ba61d963bc66) |
+| Ticket on BSC Testnet | [`0xb137b29e…976c9b`](https://testnet.bscscan.com/tx/0xb137b29e3f79771b255b054a144f8ceeeebfda877d152732a1e1e1429d976c9b) |
+| Payout of $9.47 to a new address | [`0x83a42ab3…f87960`](https://testnet.bscscan.com/tx/0x83a42ab33bc2dfba202aa72fe4d47cc05ba377f303c7c171ffa0c8f689f87960) |
+
+All 21 tickets were ours. It shows how a payout hides among many tickets, not a crowd of strangers.
+
 ## Run it
+
+You need Node.js 22 and [Foundry](https://getfoundry.sh).
+
+The web app:
 
 ```
 cd web && npm install && npm run dev
 ```
+
+The contracts and their tests:
 
 ```
 cd contracts && npm install
@@ -60,7 +86,18 @@ git clone --depth 1 https://github.com/foundry-rs/forge-std lib/forge-std
 forge test
 ```
 
-You need Node.js 22 and [Foundry](https://getfoundry.sh).
+Practice mode, wallet purchases and the proof page work on a local copy as they are. The ZEC payment also needs the server function in `web/api/relay.ts`, which runs on Vercel with its own testnet key in `PAYUNG_SERVER_KEY`.
+
+## Build on it
+
+Any app or wallet can sell a Payung ticket for ZEC. The contracts take the order from anyone:
+
+1. Make the ticket codes ([Semaphore](https://semaphore.pse.dev) identities) and build the order. `web/src/ticket-worker.ts` makes the codes and `web/src/chain.ts` builds the order.
+2. Call `ZecDesk.depositHash(order)` and turn the result into a Zcash address with `depositAddress` in `web/src/zec.ts`. Ask the user's wallet to pay the exact amount there.
+3. Send the order to the server, which waits for three Zcash blocks and calls `buyWithZec`. The tickets now exist in `PayungPool`.
+4. After the batch is settled, make the proof in the browser and call `PayungPool.claim`, or let the server send it so the new address needs no BNB.
+
+[The steps in detail, and what you trust at each one](docs/ARCHITECTURE.md#a-zec-payment-on-testnet).
 
 ## Credits
 
