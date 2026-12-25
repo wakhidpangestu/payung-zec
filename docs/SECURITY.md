@@ -141,14 +141,22 @@ Nine versions still pass every test, because the change makes no difference:
 
 `npm audit` lists 14 known problems in the libraries of the web app and the tests. Most are in tools that Semaphore pulls in. One is in `ws`, a WebSocket library that `viem` and `ethers` depend on. The app does not use WebSockets and `ws` is not in the built site. None is in the Solidity code that was deployed.
 
-## Written but not deployed: ZecProofDesk
+## On testnet, not used by the site: ZecProofDesk
 
-[`ZecProofDesk`](ARCHITECTURE.md#the-desk-that-checks-zcash-itself) accepts a Zcash payment by checking the block and the transaction in the contract. It would remove the trust in the server and in one Zcash node.
+[`ZecProofDesk`](ARCHITECTURE.md#the-desk-that-checks-zcash-itself) accepts a Zcash payment by checking the block and the transaction in the contract. It removes the trust in the server and in one Zcash node.
 
-- 33 tests: 12 for the desk, 21 that came with Zelay's code. They cover a payment in an unknown or shallow block, a changed header, a transaction that is not in the block, too little ZEC, one payment used twice and a payment for another order.
+- 36 tests: 15 for the desk, 21 that came with Zelay's code. Three use a real shielded payment. They cover a payment in an unknown or shallow block, a changed header, a transaction that is not in the block, too little ZEC, one payment used twice and a payment for another order.
 - Mutation test: 19 versions of the desk with one line broken. The first run missed three, which led to two more tests. All 19 are caught now.
 - The code in `src/zcash` was written by the Zelay team. We ran its tests and read the parts we call, but did not review it line by line. We changed one line in `Blake2b.sol`, so that it runs on the same EVM version as our other contracts.
-- It has never been deployed, and no real payment has gone through it.
+- One real payment from a shielded balance went through it, up to the payout: [Zcash payment](https://testnet.zcashexplorer.app/transactions/e38d7481624dd967099ab76d837de9eba2684b9adb2510b1c3e136d76debcbf4), [18 block headers](https://testnet.bscscan.com/tx/0x5d5c718874d613fe0e110f666c83dbeaaa137f636f605e78fdb4e235a707a799), [ticket](https://testnet.bscscan.com/tx/0x8a89bd29bd3b953261f099cbab54115ae55fb1adf10abb7a20ce89037ec87ddd), [payout](https://testnet.bscscan.com/tx/0x8cf75ebdbb8c8d0d50f12fe220c71aa7c6a5478d054259986d03cac7c622ab70). It was ours, and the only ticket in its batch, so it proves the route, not the privacy.
+- The starting block was picked by us. Its difficulty values were worked out from the blocks before it with Zcash's rules, and the last one was compared with the real header.
+- If nobody sends headers, a payment waits. It is not lost, because anyone can send them later.
+
+| Contract | Address | Sourcify |
+|---|---|---|
+| ZcashHeaderChain | [`0xcfc8ac7fbea02bd61fa6538682ece6997a58351a`](https://repo.sourcify.dev/97/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a) | exact match |
+| ZecProofDesk | [`0x29979da4625604236e99576e2c2a6d9ff65d00ea`](https://repo.sourcify.dev/97/0x29979da4625604236e99576e2c2a6d9ff65d00ea) | exact match |
+| PayungPool of this desk | [`0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE`](https://repo.sourcify.dev/97/0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE) | exact match |
 
 ## Deployment
 
