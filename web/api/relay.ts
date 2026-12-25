@@ -342,6 +342,7 @@ async function recycle(salt: Hex, address: string) {
 }
 
 // Batas percobaan gratis untuk semua orang, dihitung dari jaringan Zcash sendiri karena server ini tidak punya ingatan.
+// Yang belum masuk blok belum terhitung, jadi bisa lewat sedikit. Paling banyak sejumlah koin di dompet server.
 const HOUR = 48; // blok
 const DAY = 1152;
 const PER_HOUR = 15;
@@ -426,7 +427,8 @@ async function demo(body: Record<string, unknown>) {
       payments(address), zcash("GetTaddressTxids", Uint8Array.from([...text(1, mine), ...text(2, since)])),
       unspent(mine, 50), pub.getBalance({ address: signer()!.address }),
     ]);
-    if (before[0]) return before[0].txid;
+    const enough = before.find((p) => p.zats >= price); // kiriman kecil dari orang lain tidak dihitung sebagai bayar
+    if (enough) return enough.txid;
     if (gas < KEEP || tooManyDemos(readSpending(spent), height)) throw new Refused("DemoLimit", 429);
     for (let left = 2; ; left--) {
       const pick = pickCoins(readCoins(coins, script), price);
