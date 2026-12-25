@@ -1,12 +1,11 @@
 // Halaman bukti (/proof): tiap baris diperiksa langsung dari browser pembaca.
-import { checks, checkZec, zecRounds, type Check, type Finding } from "./evidence.ts";
+import { checks, checkZec, zecChecks, type Check, type Finding } from "./evidence.ts";
 import { $, el, lang, render, say } from "./ui.ts";
 
 const REPO = "https://github.com/wakhidpangestu/payung-zec";
 type Row = Check & { state: "idle" | "busy" | "done" | "down"; found?: Finding };
 const rows: Row[] = [
-  ...checks.map((c): Row => ({ ...c, state: "idle" })),
-  ...zecRounds.map((h, i): Row => ({ title: [`ZEC payment ${i + 1}`, `Pembayaran ZEC ${i + 1}`], run: () => checkZec(h), state: "idle" })),
+  ...[...zecChecks, ...checks].map((c): Row => ({ ...c, state: "idle" })),
 ];
 
 const out = (url: string, name: string) => el("a", { className: "tx", href: url, target: "_blank", rel: "noopener noreferrer" }, name);
@@ -105,7 +104,7 @@ export function showProof() {
           "Each order gets its own Zcash address from the contract. Paste the BSC transaction that made the tickets, and your browser compares both chains.",
           "Tiap pesanan dapat alamat Zcash sendiri dari kontrak. Tempel transaksi BSC yang membuat tiketnya, lalu browser lu mencocokkan dua jaringan.")),
         form, answer,
-        ...(zecRounds.length ? [] : [el("p", { className: "note" }, say(
+        ...(zecChecks.length ? [] : [el("p", { className: "note" }, say(
           "We have no test ZEC payment on record yet. This page will list it once one has gone all the way to a payout.",
           "Kami belum punya catatan pembayaran ZEC mainan. Nanti muncul di sini begitu ada yang jalan sampai cair."))])),
       el("section", { className: "zec-check" },
@@ -116,7 +115,7 @@ export function showProof() {
       el("section", { className: "zec-check" },
         el("h2", {}, say("What this doesn’t show.", "Yang belum terbukti di sini.")),
         el("ul", { className: "gaps" },
-          el("li", {}, say("Privacy in a crowd. We ran the first round ourselves, and one account sent every transaction. It shows that the contract works, not that strangers were hidden.", "Privasi di tengah orang banyak. Putaran pertama kami jalankan sendiri, dan satu akun mengirim semua transaksinya. Itu menunjukkan kontraknya jalan, bukan bahwa orang lain sudah tersembunyi.")),
+          el("li", {}, say("Privacy in a crowd. We ran both rounds ourselves, and the ZEC round had a single ticket. They show that the contract works, not that strangers were hidden.", "Privasi di tengah orang banyak. Dua putaran ini kami jalankan sendiri, dan putaran ZEC cuma berisi satu tiket. Itu menunjukkan kontraknya jalan, bukan bahwa orang lain sudah tersembunyi.")),
           el("li", {}, say("Real money. The dollars, the ZEC and the price are pretend.", "Uang asli. Dolar, ZEC, dan harganya mainan.")),
           el("li", {}, say("Payment without trust. Today our server tells the contract that ZEC arrived. A contract that checks Zcash blocks itself is written and tested, but not installed.", "Pembayaran tanpa percaya siapa pun. Sekarang server kami yang memberi tahu kontrak kalau ZEC sudah masuk. Kontrak yang memeriksa blok Zcash sendiri sudah ditulis dan dites, tapi belum dipasang.")))));
   });

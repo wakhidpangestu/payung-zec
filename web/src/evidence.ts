@@ -189,8 +189,33 @@ export const checks: Check[] = !buys.length || !claims.length || !d.round.finish
   },
 ];
 
-/** Pembayaran ZEC yang sudah dicatat tim. Pembayaran lain bisa diperiksa lewat kotak isian. */
-export const zecRounds = (d.round.zec ?? []) as Hex[];
+type ZecRound = { buy: Hex; finish: Hex; claim: Hex };
+/** Putaran yang dibayar ZEC dan sudah dicatat tim. Pembayaran lain bisa diperiksa lewat kotak isian. */
+export const zecChecks: Check[] = ((d.round.zec ?? []) as ZecRound[]).flatMap((r): Check[] => [
+  { title: ["A ZEC payment became a ticket", "Pembayaran ZEC jadi tiket"], run: () => checkZec(r.buy) },
+  { title: ["That ticket paid out", "Tiket itu cair"], run: () => checkZecPayout(r) },
+]);
+
+/** Pencairan sengaja tidak menyebut pembelian. Di sini tetap pasti, karena rombongannya cuma berisi satu tiket. */
+async function checkZecPayout(r: ZecRound): Promise<Finding> {
+  const [[sold], [done], [paid]] = await Promise.all([
+    events(r.buy, "TicketsSold", pool.address),
+    events(r.finish, "BatchSettled", pool.address),
+    events(r.claim, "TicketClaimed", pool.address),
+  ]);
+  const links = [txLink(["Settlement", "Penyelesaian"], r.finish), txLink(["Payout", "Pencairan"], r.claim)];
+  if (!sold || !done || !paid) return { ok: false, links, text: ["One of the three steps is missing on BSC Testnet.", "Salah satu dari tiga langkahnya nggak ada di BSC Testnet."] };
+  const id = sold.args.id;
+  const b = await ask((n) => n.readContract({ ...pool, functionName: "getBatch", args: [id] }));
+  return {
+    ok: done.args.id === id && paid.args.id === id && Number(b.tickets) === 1 && paid.args.amount === done.args.payout,
+    links,
+    text: [
+      `$${money(paid.args.amount)} in test dollars went to ${short(paid.args.to)}. Batch ${id} held only this ticket, so the link is obvious here. In a full batch, a payout does not show which purchase it came from.`,
+      `$${money(paid.args.amount)} dolar mainan masuk ke ${short(paid.args.to)}. Rombongan ${id} cuma berisi tiket ini, jadi hubungannya kelihatan. Di rombongan yang ramai, pencairan nggak menunjukkan asal pembeliannya.`,
+    ],
+  };
+}
 
 /** Cocokkan satu pembelian di BSC Testnet dengan pembayarannya di Zcash Testnet. */
 export async function checkZec(hash: string): Promise<Finding> {

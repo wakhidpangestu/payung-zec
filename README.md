@@ -8,11 +8,11 @@ Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: i
 
 ## For judges
 
-Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs no wallet. Your browser reads the first round from public nodes, replays two attacks and shows the contract's answers. `cd web && npm install && npm run check` does the same in a terminal.
+Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs no wallet. Your browser reads two finished rounds from public nodes, one of them paid with test ZEC, replays two attacks and shows the contract's answers. `cd web && npm install && npm run check` does the same in a terminal.
 
 | ZEC track criterion | Where to look |
 |---|---|
-| It works | A full round on BSC Testnet: purchase, settlement, payout. [Proof page](https://payung-zec.vercel.app/proof), [transactions](docs/SECURITY.md#deployment). A payment with test ZEC is built, but none has been recorded through to a payout yet |
+| It works | A shielded payment with test ZEC became a ticket and paid out to a new address: [Zcash](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). The [proof page](https://payung-zec.vercel.app/proof) checks it live |
 | Use of ZEC | A holder pays for protection from a shielded balance. Every order has its own Zcash address, made by the contract. [How it works](docs/ARCHITECTURE.md#a-zec-payment-on-testnet) |
 | Value for BNB Chain | Zcash has no smart contracts to hold a reserve or pay by rule. BNB Chain does that part, and checks the zero-knowledge proof at payout |
 | Ease of use | [Practice mode](https://payung-zec.vercel.app/app) runs a whole round in the browser. Phone and desktop, English and Indonesian |

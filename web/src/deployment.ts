@@ -10,8 +10,8 @@ export interface Deployment {
   /** Meja uji: ZecDesk menerima ZEC mainan, TestnetDesk versi sebelumnya. Hanya salah satu yang terpasang. */
   contracts: Record<Exclude<ContractName, "ZecDesk" | "TestnetDesk">, { address: Address; tx: Address }> & Partial<Record<"ZecDesk" | "TestnetDesk", { address: Address; tx: Address }>>;
   verified: Partial<Record<ContractName, { sourcify: string | null; bscscan: string }>>;
-  /** `zec`: pembelian di BSC Testnet yang dibayar ZEC mainan, dicatat dengan tangan setelah dicek. */
-  round: { batch?: number; buys?: string[]; finish?: string; claims?: { tx: string; to: string }[]; payout?: string; at?: string; zec?: string[] };
+  /** `zec`: putaran di BSC Testnet yang dibayar ZEC mainan, dicatat dengan tangan setelah dicek. */
+  round: { batch?: number; buys?: string[]; finish?: string; claims?: { tx: string; to: string }[]; payout?: string; at?: string; zec?: { buy: string; finish: string; claim: string }[] };
 }
 
 /** Kosong kalau kontraknya belum dipasang. Halaman tetap jalan dengan mode latihan. */
