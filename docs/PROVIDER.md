@@ -63,7 +63,7 @@ Two tickets a day, 16 running at a time, which is as much as $1,000 may carry. P
 | Profit if one in ten sells | about 3.8% a year | about 6.1% a year |
 | Deepest fall from a peak, every ticket sold | $264 | $99 |
 
-Selling all 16 tickets in one batch instead of two a day usually makes the falls deeper, up to $635. Opening small batches often is safer for the provider, but it leaves fewer tickets in each batch to hide among. That trade-off is not solved.
+Selling all 16 tickets in one batch every eight days, instead of two a day, makes the deepest fall $171 to $635, depending on the first day. Opening small batches often is safer for the provider, but it leaves fewer tickets in each batch to hide among. That trade-off is not solved.
 
 ## What this does not show
 

@@ -35,15 +35,20 @@ export const rounds: readonly Round[] = Array.from({ length: prices.length - FIR
 
 const sum = (list: readonly Round[], f: (r: Round) => number) => list.reduce((a, r) => a + f(r), 0);
 
-export function summary(all: readonly Round[]) {
-  const live = all.filter((r) => !r.cancelled);
-  const mean = (f: (r: Round) => number) => sum(live, f) / live.length;
+function pool(list: readonly Round[], tickets: number) {
   let total = 0, peak = 0, fall = 0;
-  for (const r of all) {
-    total += PER_DAY * r.profit;
+  for (const r of list) {
+    total += tickets * r.profit;
     peak = Math.max(peak, total);
     fall = Math.max(fall, peak - total);
   }
+  return { total, fall };
+}
+
+export function summary(all: readonly Round[]) {
+  const live = all.filter((r) => !r.cancelled);
+  const mean = (f: (r: Round) => number) => sum(live, f) / live.length;
+  const { total, fall } = pool(all, PER_DAY);
   return {
     rounds: all.length,
     cancelled: 1 - live.length / all.length,
@@ -98,6 +103,9 @@ if (process.argv[1]?.endsWith("provider.ts")) {
     opened: r.day, change: pct(r.end / r.start - 1), premium: usd(r.premium), payout: usd(r.payout), profit: usd(r.profit),
     "of the capital": pct(r.profit / CAPITAL),
   })));
+  // Satu rombongan berisi 16 tiket setiap 8 hari, untuk delapan kemungkinan hari mulai.
+  const falls = Array.from({ length: 8 }, (_, first) => pool(rounds.filter((_, i) => i % 8 === first), 8 * PER_DAY).fall);
+  console.log(`One batch of 16 every 8 days: deepest fall ${usd(Math.min(...falls))} to ${usd(Math.max(...falls))}, depending on the first day.`);
   for (const [name, list] of [["all", rounds], ["last 365", rounds.slice(-365)]] as const) {
     const s = summary(list);
     console.log(`${name}: ${pct(s.poolYearly)} a year if every ticket sells, ${pct(s.poolYearly / 10)} if one in ten sells. ` +
