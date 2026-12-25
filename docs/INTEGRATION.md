@@ -86,6 +86,8 @@ Send the full amount in **one** transaction. Partial payments are not added up, 
 
 Repeating the call is safe: one order becomes tickets only once. If you missed the answer with `batch`, look for your commitment with `PayungPool.getCommitments(batch)`, as `findBatches` does in [`web/src/chain.ts`](../web/src/chain.ts).
 
+To test without a wallet, `POST { "job": "demo", "commitments": ["…"] }` with one commitment. The server pays that order with its own test ZEC and returns `{ "zcashTx" }`. `DemoLimit` or `DemoBusy` (429) means the free tries are used up or someone else is trying it right now.
+
 Errors come as `{ "error": "…" }`: `BadRequest` (400), `SoldOut` (409, the batch is full, ask again within a minute), `TooMany` (429, more than 40 calls a minute), `ZcashDown` (502), `Off` (503). `GET` returns `{ on, zec, address }`, so check `zec` before you offer this payment.
 
 The server sends no CORS headers. A web page on another domain has to call it through its own backend.

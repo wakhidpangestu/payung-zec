@@ -4,7 +4,9 @@ import { AbiCoder, keccak256 } from "ethers";
 import { NoirZcashWalletAdapter } from "@rhea-finance/zcash-wallet-adapter/noir-wallet";
 import { payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
-import { choosePayment, depositAddress as serverAddress, readHeight, readPayments } from "../api/relay.ts";
+import {
+  buildZcash, choosePayment, depositAddress as serverAddress, payToKey, pickCoins, publicKey, readHeight, readPayments, tooManyDemos, zcashFee, type Coin,
+} from "../api/relay.ts";
 import { firstMessage, paidTo, parseTx, readRaw } from "../src/zcash-tx.ts";
 import { BackupError, claimMessage, claimScope, keepBest, maybeLeft, pendingZec, pickBatch, readBackup, writeBackup, ZEC_WAIT } from "../src/ticket.ts";
 
@@ -187,4 +189,41 @@ test("catatan ZEC yang sudah dikirim tidak pernah tergusur tiket lain", () => {
   const done = { batch: 9, left: [] };
   assert.deepEqual(keepBest([done, unpaid, ...open, paid], 6), [...open, paid]);
   assert.deepEqual(keepBest([done, unpaid, paid], 2), [unpaid, paid]);
+});
+
+const KEY = `0x${"11".repeat(32)}` as const;
+const unhex = (h: string) => Uint8Array.from(Buffer.from(h, "hex"));
+const coin = (zats: bigint, redeem?: Uint8Array): Coin => ({ txid: new Uint8Array(32), index: 0, zats, script: payToKey(publicKey(KEY)), redeem });
+
+test("transaksi TAZ server sama dengan yang diterima Zcash Testnet", async () => {
+  // Pembayaran asli b807b534… yang jadi tiket di rombongan 4. Nomornya tidak bergantung pada tanda tangan.
+  const real = "050000800a27a7269230e1420000000046ff48000112b2bd2b3c398486908c4cbab0bc492378336a1c172c8193065b30951996b536000000006b4830450221009a02c59c06e5ade6cd59549db0a946f36699f843fd3d4dc240abfc656d439de602200c35b6dbee15af1c5d6e9c13e09f30c05ca7c356efe59d6ea436dd1c21e5ed1d0121022144d0935992c120947b78310a8d8aa35bc633478b269bff28c9c1262c20b804ffffffff039d9604000000000017a914540ec535176a2edc091390b3dc0bbca05476a18d87c57a1400000000001976a91406482234c570f0c518b71ec03af3e14d974b110b88acc67a1400000000001976a91406482234c570f0c518b71ec03af3e14d974b110b88ac000000";
+  const pot = unhex("76a91406482234c570f0c518b71ec03af3e14d974b110b88ac");
+  const from: Coin = { txid: unhex(real.slice(42, 106)), index: 0, zats: 3_000_000n, script: pot };
+  const outs = [
+    { zats: 300_701n, script: unhex("a914540ec535176a2edc091390b3dc0bbca05476a18d87") }, { zats: 1_342_149n, script: pot }, { zats: 1_342_150n, script: pot },
+  ];
+  const { raw, txid } = await buildZcash(KEY, [from], outs, 0x42e13092, 0x48ff46);
+  assert.equal(txid, "0xb807b534ec299714e4efd1f316a908801ed94bc21befb7123899ffae55c7a8c5");
+  const mine = Buffer.from(raw).toString("hex");
+  assert.equal(mine.slice(0, 114), real.slice(0, 114));
+  assert.equal(mine.slice(-216), real.slice(-216));
+});
+
+test("uang percobaan: biaya, kembalian, dan batasnya", () => {
+  assert.equal(zcashFee([coin(1n)], 1), 10_000n);
+  assert.equal(zcashFee([coin(1n)], 3), 15_000n);
+  assert.equal(zcashFee([coin(1n, new Uint8Array(69)), coin(1n, new Uint8Array(69))], 1), 15_000n);
+  for (const [have, change] of [[[310_701n], 0], [[400_000n], 1], [[3_000_000n], 2], [[200_000n, 200_000n], 1]] as const) {
+    const got = pickCoins(have.map((z) => coin(z)), 300_701n)!;
+    assert.equal(got.change.length, change);
+    const spent = got.coins.reduce((sum, c) => sum + c.zats, 0n) - got.change.reduce((sum, z) => sum + z, 0n) - 300_701n;
+    assert.ok(spent >= zcashFee(got.coins, 1 + change) && spent < 45_000n, String(spent));
+  }
+  assert.equal(pickCoins([coin(310_700n)], 300_701n), null);
+  assert.equal(pickCoins([], 300_701n), null);
+  assert.equal(tooManyDemos(Array(14).fill(1000), 1000), false);
+  assert.equal(tooManyDemos(Array(15).fill(1000), 1000), true);
+  assert.equal(tooManyDemos(Array(15).fill(900), 1000), false);
+  assert.equal(tooManyDemos(Array(80).fill(900), 1000), true);
 });

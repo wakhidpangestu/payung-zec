@@ -294,6 +294,23 @@ export function startApp() {
     if (step === "pay" && withZec && !ticket) remember({ batch: 0, left: keys });
     void watchZec();
   }
+  /** Payung yang membayar, buat orang yang tidak punya dompet Zcash. Sesudah ini jalurnya sama dengan pembayaran sendiri. */
+  async function payDemo() {
+    if (!deposit || typeof deposit !== "object") return;
+    told(say("Payung is sending the test ZEC.", "Payung lagi kirim ZEC mainannya."));
+    try {
+      ({ zcashTx: zecTx } = await ask<{ zcashTx: string }>("demo", { commitments: mine }));
+      remember({ batch: 0, left: keys, zec: zecTx, sentAt: Date.now() });
+      busy = problem = "";
+      draw();
+    } catch (e) {
+      fail(e, /DemoLimit|TooMany/.test(String(e))
+        ? say("The free tries are used up for now. Try again in an hour, or pay from your own wallet.", "Jatah coba gratisnya lagi habis. Coba lagi sejam lagi, atau bayar dari dompet lu sendiri.")
+        : /DemoBusy/.test(String(e))
+        ? say("Someone else is trying it right now. Try again in two minutes.", "Lagi ada orang lain yang nyoba. Coba lagi dua menit lagi.")
+        : say("Payung could not send it. No ticket was made. Try again.", "Payung gagal mengirimnya. Tiketnya belum jadi. Coba lagi."));
+    }
+  }
   let lowTaz = false; // terakhir kali ditolak karena TAZ kurang
   let helpOpen = false;
   async function payZec() {
@@ -575,7 +592,8 @@ export function startApp() {
       }, withZec ? 1 : 0));
       if (!withZec) {
         const [head, ...rest] = payPlain();
-        return [head!, seg, ...rest];
+        return [head!, seg, ...rest, ...(!ready() && relay().zec && PACKS[pack] === 1
+          ? [p(say("No wallet? Switch to test ZEC above and Payung can pay for this ticket.", "Nggak punya dompet? Pindah ke ZEC mainan di atas, nanti tiket ini bisa dibayarin Payung."), "note")] : [])];
       }
       if (!relay().zec)
         return [
@@ -591,8 +609,12 @@ export function startApp() {
         }, false);
         return b;
       };
+      // Yang belum menyambungkan dompet Zcash ditawari jalan yang tidak butuh dompet. Payung cuma membayar satu tiket.
+      const noir = (main: boolean) => button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec, main);
+      const free = PACKS[pack] === 1;
+      const payButtons = zcash || !free ? [noir(true)] : [button(say("No wallet? Payung pays", "Dibayarin Payung aja"), payDemo), noir(false)];
       return [
-        title(zecTx ? say("Test ZEC sent.", "ZEC mainan terkirim.") : say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")),
+        title(zecTx ? say("Test ZEC sent.", "ZEC mainan terkirim.") : free && !zcash ? say("Pay with test ZEC.", "Bayar pakai ZEC mainan.") : say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")),
         ...(zecTx ? [] : [seg]),
         el("dl", { className: "facts small" },
           row(say("Ticket price", "Harga tiket"), usd(cost(), 2)),
@@ -604,7 +626,10 @@ export function startApp() {
             el("p", { id: "zec-state", role: "status" }, to_ ? zecState() : say("Asking the contract for the address.", "Minta alamatnya ke kontrak.")),
             ...(reopened && !zecTx && to_ ? [p(say("Already paid for these tickets? Don’t pay again. A payment shows here a few minutes after it is sent, and a second one can’t be returned.", "Sudah pernah bayar tiket ini? Jangan bayar lagi. Pembayaran baru kelihatan di sini beberapa menit setelah dikirim, dan pembayaran kedua nggak bisa dikembalikan."), "bad")] : []),
             ...(zecTx ? [el("a", { className: "tx", href: zcashTx(zecTx), target: "_blank", rel: "noopener noreferrer" }, say("See the payment on Zcash Testnet", "Lihat pembayarannya di Zcash Testnet"))]
-              : to_ ? [actions(button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec), copyButton(say("Copy address", "Salin alamat"), to_.address), copyButton(say("Copy amount", "Salin jumlah"), to_.zec))] : []),
+              : to_ ? [actions(...payButtons, copyButton(say("Copy address", "Salin alamat"), to_.address), copyButton(say("Copy amount", "Salin jumlah"), to_.zec))] : []),
+            ...(!zecTx && !zcash && to_ ? [p(free
+              ? say("If Payung pays, it sends real test ZEC from its own public address. The rest works the same. Your own shielded ZEC is what hides the buyer.", "Kalau Payung yang bayar, dia kirim ZEC mainan sungguhan dari alamat publiknya sendiri. Sisanya sama persis. Yang bikin pembelinya nggak kelihatan itu ZEC privat punya lu sendiri.")
+              : say("No wallet? Choose one ticket and Payung can pay for it.", "Nggak punya dompet? Pilih satu tiket, nanti bisa dibayarin Payung."), "note")] : []),
             p(say("The contract makes this address from your ticket codes, so anyone can match the payment to the ticket. You need no BNB. Payung’s server watches Zcash Testnet and confirms the payment to the contract, so you trust it for that step.", "Alamat ini dibuat kontrak dari kode tiket lu, jadi siapa pun bisa mencocokkan pembayaran dan tiketnya. Lu nggak butuh BNB. Server Payung memantau Zcash Testnet lalu melapor ke kontrak, jadi di langkah ini lu percaya ke server itu."), "note"),
           ]),
         ...(zecTx ? [] : [el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),

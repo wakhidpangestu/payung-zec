@@ -21,7 +21,7 @@ export async function checkRelay(): Promise<Relay> {
   return known;
 }
 
-export async function ask<T>(job: "ticket" | "claim" | "finish", input: Record<string, unknown>): Promise<T> {
+export async function ask<T>(job: "ticket" | "claim" | "finish" | "demo", input: Record<string, unknown>): Promise<T> {
   const r = await fetch(URL_, {
     method: "POST",
     headers: { "content-type": "application/json" },
