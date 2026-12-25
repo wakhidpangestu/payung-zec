@@ -5,7 +5,7 @@ import { payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
 import { choosePayment, depositAddress as serverAddress, readHeight, readPayments } from "../api/relay.ts";
 import { firstMessage, paidTo, parseTx, readRaw } from "../src/zcash-tx.ts";
-import { BackupError, claimMessage, claimScope, pickBatch, readBackup, writeBackup } from "../src/ticket.ts";
+import { BackupError, claimMessage, claimScope, maybeLeft, pendingZec, pickBatch, readBackup, writeBackup, ZEC_WAIT } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
 const abi = AbiCoder.defaultAbiCoder();
@@ -155,4 +155,20 @@ test("jawaban node Zcash: tanpa tanda selesai ditolak, tinggi blok aneh dianggap
   assert.throws(() => firstMessage(Uint8Array.from(body)));
   const never = [10, 0, 16, ...Array(9).fill(255), 1];
   assert.equal(readRaw(Uint8Array.from(never)).height, 0);
+});
+
+test("sisa tiket ditebak dari jumlah rombongan, tanpa menanyakan tandanya", () => {
+  const keys = ["a", "b"];
+  const b = (phase: "settled" | "expired", tickets: number, claimed: number) => ({ phase, tickets, claimed });
+  assert.deepEqual(maybeLeft(b("settled", 5, 0), keys), keys);
+  assert.deepEqual(maybeLeft(b("settled", 5, 4), keys), keys);
+  assert.deepEqual(maybeLeft(b("settled", 5, 5), keys), []);
+  assert.deepEqual(maybeLeft(b("expired", 5, 5), keys), keys); // supaya halamannya bilang waktunya habis
+});
+
+test("ZEC yang sudah dikirim diingat satu jam, lalu boleh bayar lagi", () => {
+  assert.equal(pendingZec({ zec: "ab", sentAt: 1000 }, 1000 + ZEC_WAIT - 1), "ab");
+  assert.equal(pendingZec({ zec: "ab", sentAt: 1000 }, 1000 + ZEC_WAIT), "");
+  assert.equal(pendingZec({ zec: "ab" }, 1000), "");
+  assert.equal(pendingZec(undefined, 1000), "");
 });

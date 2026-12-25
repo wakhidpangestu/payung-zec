@@ -96,6 +96,20 @@ export function pickBatch(all: { id: number; phase: Phase; payout: number; left:
   return (pays.sort((a, b) => b.payout - a.payout)[0] ?? running[0] ?? all[0])?.id ?? null;
 }
 
+/**
+ * Tiket yang mungkin belum diambil, tanpa menanyakan tandanya ke jaringan. Satu pertanyaan berisi semua tanda
+ * memberi tahu simpul jaringan bahwa tiket-tiket itu milik satu orang, walau nanti diambil satu-satu.
+ * Tiket yang ternyata sudah diambil baru ketahuan saat gilirannya.
+ */
+export const maybeLeft = (b: { phase: Phase; tickets: number; claimed: number }, keys: string[]) =>
+  b.phase !== "expired" && b.claimed >= b.tickets ? [] : keys;
+
+/** Pembayaran Zcash yang belum masuk blok selama ini dianggap batal. Umumnya kedaluwarsa setelah 40 blok, sekitar 50 menit. */
+export const ZEC_WAIT = 60 * 60_000;
+/** Pembayaran terkirim yang masih mungkin masuk. Selama itu ada, jangan tawarkan bayar lagi. */
+export const pendingZec = (s: { zec?: string; sentAt?: number } | undefined, now: number) =>
+  s?.zec && s.sentAt && now - s.sentAt < ZEC_WAIT ? s.zec : "";
+
 export const randomAddress = () =>
   "0x" + Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join("");
 
