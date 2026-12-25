@@ -41,7 +41,7 @@ Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs n
 
 | Folder | Contents |
 |---|---|
-| `contracts/` | Solidity contracts, 116 Foundry tests (80 for the deployed contracts), deploy script |
+| `contracts/` | Solidity contracts, 116 Foundry tests (80 for the contracts the site uses), deploy script |
 | `web/` | Web app in English and Indonesian |
 | `docs/ARCHITECTURE.md` | How the parts fit together |
 | `docs/PROVIDER.md` | What a provider of the reserve would have earned and lost |
