@@ -45,18 +45,20 @@ To check it yourself, call `depositHash` with the order from the transaction, en
 
 ## The desk that checks Zcash itself
 
-`ZecProofDesk` does the same job as `ZecDesk` without the server's signature. **It is written and tested, but not deployed.** The live site uses `ZecDesk`.
+`ZecProofDesk` does the same job as `ZecDesk` without the server's signature. **It runs on BSC Testnet and has turned one real payment into a ticket** ([Zcash payment](https://testnet.zcashexplorer.app/transactions/e38d7481624dd967099ab76d837de9eba2684b9adb2510b1c3e136d76debcbf4), [18 block headers](https://testnet.bscscan.com/tx/0x5d5c718874d613fe0e110f666c83dbeaaa137f636f605e78fdb4e235a707a799), [ticket](https://testnet.bscscan.com/tx/0x8a89bd29bd3b953261f099cbab54115ae55fb1adf10abb7a20ce89037ec87ddd), [payout](https://testnet.bscscan.com/tx/0x8cf75ebdbb8c8d0d50f12fe220c71aa7c6a5478d054259986d03cac7c622ab70)). The live site still uses `ZecDesk`.
 
 1. `ZcashHeaderChain` starts from one known Zcash block and accepts new headers from anyone. It checks each header's proof of work (Equihash) and difficulty, and follows the chain with the most work.
 2. The buyer pays the same kind of one-order address as today.
 3. Anyone calls `buyWithZecProof(order, proof)` with the block header, the transaction parts and the path to the block's Merkle root.
 4. The desk works out the transaction id itself, checks that it is in a block six deep, and adds up what it paid to this order's address. If that covers the price, the tickets are made.
 
-No key can fake a payment here. What is still trusted: the first block, and that Zcash miners do not build on a block with an invalid transaction. Zcash Testnet has little mining power, so that is weaker there than on mainnet. The deposited ZEC still belongs to the holder of the desk's Zcash key.
+No key can fake a payment here. What is still trusted: the first block, and that Zcash miners do not build on a block with an invalid transaction. Zcash Testnet has little mining power, so that is weaker there than on mainnet. The deposited ZEC still belongs to the holder of the desk's Zcash key. That key is not the one `ZecDesk` uses, on purpose: an order gives the same Zcash address in both desks if the key is the same, and one payment could then buy a ticket in each.
 
-The tests follow 60 real Zcash Testnet blocks and prove real transactions in them. The desk itself is tested with made-up blocks, because no real payment to it exists yet.
+The tests follow 60 real Zcash Testnet blocks and prove real transactions in them. The payment above, with its 18 block headers, is a test too.
 
-**Why it is not live.** Each header costs about 413,000 gas in batches of 20. Following every Zcash block takes about 1.4 billion gas a day. That is about 0.14 BNB a day at 0.1 gwei. Checking only the blocks around a payment, from a recent starting block, costs about 25 million gas. Headers also have to come from a Zcash full node, because the public light wallet server does not return them whole.
+**Why the site does not use it yet.** Each header costs about 413,000 gas in batches of 20. Following every Zcash block takes about 1.4 billion gas a day. That is about 0.14 BNB a day at 0.1 gwei. Checking only the blocks around a payment, from a recent starting block, costs less: the round above used 7.5 million gas for 18 headers and 0.66 million for the purchase. Someone still has to send those headers. They come from a full Zcash node, because the public light wallet server does not return them whole. The free one we use allows five requests a minute.
+
+The tools are in [`contracts/zcash`](../contracts/zcash): `checkpoint.mjs` makes the starting block, `proof.mjs` builds the proof from a raw version 5 or 6 transaction, and `run.mjs` deploys and runs a round.
 
 The header chain and transaction reader come from [Zelay](https://github.com/samraddhsingh20/zelay-bnb), another project in this hackathon, under the MIT licence.
 

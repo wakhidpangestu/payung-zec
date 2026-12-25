@@ -54,10 +54,12 @@ async function deploy(name, args) {
 }
 async function sourcify(name) {
   const { address, tx } = state.contracts[name];
-  const api = "https://sourcify.dev/server/v2", { input, id } = contracts[name];
+  const api = "https://sourcify.dev/server/v2";
+  const inside = name === "PayungPool"; // dibuat oleh ZecProofDesk, jadi disusun dengan pengaturannya
+  const { input } = contracts[inside ? "ZecProofDesk" : name], { id } = contracts[name];
   const sent = await (await fetch(`${api}/verify/97/${address}`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ stdJsonInput: input, compilerVersion: version, contractIdentifier: id, creationTransactionHash: tx }),
+    body: JSON.stringify({ stdJsonInput: input, compilerVersion: version, contractIdentifier: id, ...(!inside && { creationTransactionHash: tx }) }),
   })).json();
   for (let i = 0; sent.verificationId && i < 12; i++) {
     await new Promise((ok) => setTimeout(ok, 4000));
@@ -89,7 +91,7 @@ const jobs = {
     console.log("meja", desk);
     if (process.env.PAYUNG_RPC) return;
     state.verified ??= {};
-    for (const name of ["ZcashHeaderChain", "ZecProofDesk"]) {
+    for (const name of ["ZcashHeaderChain", "ZecProofDesk", "PayungPool"]) {
       if (!/match/.test(state.verified[name])) state.verified[name] = await sourcify(name);
       console.log("Sourcify", name, state.verified[name]);
     }

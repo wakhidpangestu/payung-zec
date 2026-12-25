@@ -9,10 +9,11 @@
 | `src/TestnetPriceSource.sol` | Pretend price, refuses BNB Chain mainnet |
 | `src/TestnetDesk.sol` | Testnet only: lets anyone run a full round |
 | `src/ZecDesk.sol` | Testnet only: the same, plus tickets paid with test ZEC |
-| `src/ZecProofDesk.sol` | Testnet only, **not deployed**: checks the Zcash payment itself, with no server |
+| `src/ZecProofDesk.sol` | Testnet only: checks the Zcash payment itself, with no server. Deployed, not used by the site |
 | `src/zcash/` | Zcash header chain and transaction reader from [Zelay](https://github.com/samraddhsingh20/zelay-bnb) at commit `435d730` (MIT). One line in `Blake2b.sol` is ours |
+| `zcash/` | Tools that build a payment proof and run a round on the proof desk |
 
-Everything else is deployed on BSC Testnet. **Not audited by an outside firm.** Read [`../docs/SECURITY.md`](../docs/SECURITY.md) before using any of this.
+All but `PythMedian` are deployed on BSC Testnet. **Not audited by an outside firm.** Read [`../docs/SECURITY.md`](../docs/SECURITY.md) before using any of this.
 
 ## Tests
 
