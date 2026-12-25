@@ -8,7 +8,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 
 | Check | Result |
 |---|---|
-| Line-by-line reading, then an attack written for each part | Contracts: 1 vulnerability and 2 design weaknesses. Server and web app: 5 problems. All fixed, see below |
+| Line-by-line reading, then an attack written for each part | Contracts: 1 vulnerability and 2 design weaknesses. Server and web app: 8 problems. All fixed, see below |
 | Foundry tests | 113 of 113 pass. 80 cover the deployed contracts, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
 | Real zero-knowledge proofs in the claim tests | Generated with the official Semaphore 4.13 files, not mocked |
 | Slither 0.11 | No new problem. The warnings are explained below |
@@ -68,6 +68,26 @@ Opening a batch costs more gas than joining one. If the sale ended between the e
 
 Fix: a reserve on top of the estimate.
 
+### 9. Opening a ticket file tied its tickets together (medium for privacy, web app)
+
+When a ticket file was opened, the page asked a public BNB Chain node about the used-ticket marks of all its tickets in one request. That node could then recognise every later payout of that file as one person's, even when each ticket was collected separately to a new address. The same node had seen the ticket codes at purchase, so it could also match a payout to a purchase by internet address.
+
+Fix: the page no longer asks. It uses the public batch totals and its own record, and finds out that a ticket was already collected when its turn comes. When Payung's server sends the payout, the server does that check. Two cases still ask a node: collecting from your own wallet, and a file whose codes were copied into a second batch, where the mark of one ticket per batch is checked.
+
+### 10. A sent ZEC payment was forgotten when the page closed (medium, web app)
+
+The page kept the order but not the payment. After a reload it offered the pay button again until the first payment was in a block. A second payment to the same order makes no extra ticket, and the page has no way to return it.
+
+Fix: the payment is kept with the order and the button stays away for an hour. An order opened from a file on another device cannot know, so it shows a warning.
+
+### 11. The app did not warn when there was no crowd (design)
+
+A payout from a batch that holds only your own tickets can be matched to your purchase by anyone. The page said so while waiting but not when collecting. Collecting a whole pack at once was also the default, and that can point to the one purchase of that size.
+
+Fix: a warning before collecting, and one ticket per click as the default.
+
+These three came from reading Anthropic's research note on [post-quantum Zcash](https://github.com/anthropics/crypto-notes/tree/HEAD/notes/000012-pq-zcash), which found most leaks in what wallets do, not in the proofs. Payung does not use that work and is not post-quantum.
+
 ## Attacks that fail
 
 Each has a test in `contracts/test`.
@@ -109,13 +129,15 @@ Nine versions still pass every test, because the change makes no difference:
 - **The server is trusted for ZEC payments.** Its key confirms payments to `ZecDesk`. A leaked key could make test tickets without a payment and spend the server's test BNB. It cannot touch existing tickets, payouts or the pool's rules. The key lives in the hosting provider's settings, never in this repository.
 - **One Zcash node.** The server reads payments from one public node. If that node lies, it could cause test tickets without a payment. If it is down, ZEC payments wait.
 - **Full batches.** On testnet anyone can fill a batch of 32 tickets for free. A ZEC payment then waits for the next batch.
+- **The BNB Chain node sees internet addresses.** The browser reads from public nodes. They see which ticket codes a visitor asks about when buying, and which payout they send if they use their own wallet.
+- **Timing.** Collecting right after a batch ends, or several tickets in a row, can tie tickets together.
 - **The server sees internet addresses.** It could link a ZEC payment and a payout that come from the same connection. It keeps no records, but nobody can check that from outside.
 - **The server can be drained.** Payouts are free to request, so someone could use up its test BNB with valid tickets. It then switches off and wallets take over. A mainnet version should charge the fee that the contract already supports.
 - **Copied ticket codes.** Someone can buy tickets using codes copied from another pending purchase. The victim's purchase then fails in that batch and the money can be refunded. The attacker has paid for tickets only the victim can collect.
 - **Wrong token.** Tokens other than USDT sent to a one-time address stay there.
 - **Lost ticket file.** The secret codes exist only in the buyer's file and browser. Nobody can restore them.
 - **Testnet differs.** Money and prices are pretend, a round takes three minutes, and whoever finishes a batch chooses the end price. The pool refuses such a schedule on BNB Chain mainnet, and the pretend price contract refuses to be deployed there.
-- **Not tested.** A payment from a real ZEC wallet, ZEC prices from Pyth on mainnet, and a real batch lasting seven days.
+- **Not tested.** A payment with real ZEC on Zcash mainnet, ZEC prices from Pyth on mainnet, and a real batch lasting seven days.
 
 `npm audit` lists 14 known problems in the libraries of the web app and the tests. Most are in tools that Semaphore pulls in. One is in `ws`, a WebSocket library that `viem` and `ethers` depend on. The app does not use WebSockets and `ws` is not in the built site. None is in the Solidity code that was deployed.
 

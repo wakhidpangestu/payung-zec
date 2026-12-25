@@ -3,7 +3,7 @@ import type { Board, Batch } from "./chain.ts";
 import { deployment, SCAN, short } from "./deployment.ts";
 import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
 import { COVER, payout, premium, presets, spot, today } from "./price.ts";
-import { BackupError, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
+import { BackupError, pendingZec, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
 import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./ui.ts";
 import { account, detail, isNo, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
@@ -24,6 +24,7 @@ interface Saved {
   buyer?: string;
   tx?: string;
   zec?: string; // transaksi Zcash Testnet yang membayar tiket ini
+  sentAt?: number; // kapan ZEC-nya dikirim, supaya tidak ditawari bayar dua kali
 }
 function load(): Saved[] {
   try {
@@ -59,7 +60,7 @@ export function startApp() {
   let status: Status | null = null;
   let locked = false;
   let crash = true;
-  let together = true;
+  let together = false; // sekaligus memperlihatkan bahwa semua tiketnya milik satu orang
   let to = "";
   let busy = "";
   let problem = "";
@@ -70,6 +71,7 @@ export function startApp() {
   let deposit: { address: string; zec: string } | "asking" | "none" | null = null; // alamat setor pesanan ini
   let ownWallet = false; // kirim klaim dari dompet sendiri, bukan lewat server
   let zecTx = "";
+  let reopened = false; // pesanan ZEC lama yang dibuka lagi, mungkin sudah dibayar
   let saved = load();
   let open = false; // halaman aplikasi sedang terlihat
 
@@ -165,6 +167,7 @@ export function startApp() {
       ticket = null;
       deposit = null;
       zecTx = "";
+      reopened = false;
       collected = [];
       sentTo = new Set();
       go("save");
@@ -228,7 +231,9 @@ export function startApp() {
         // Bisa jadi ZEC-nya sudah dikirim tapi tiketnya belum sempat dibuat.
         return awaitZec();
       }
-      const left = await driver.unused(batch, file.tickets);
+      // Catatan browser ini lebih tahu mana yang sudah diambil dari sini.
+      const known = saved.find((s) => s.keys[0] === keys[0] && s.batch === batch);
+      const left = (await driver.unused(batch, file.tickets)).filter((k) => !known || known.left.includes(k));
       remember({ batch, left });
       resume();
     } catch (e) {
@@ -239,7 +244,7 @@ export function startApp() {
     }
   }
 
-  function remember(x: Pick<Saved, "batch" | "left" | "buyer" | "tx" | "zec">) {
+  function remember(x: Pick<Saved, "batch" | "left" | "buyer" | "tx" | "zec" | "sentAt">) {
     const before = saved.find((s) => s.keys[0] === keys[0]);
     ticket = { pool: deployment?.contracts.PayungPool.address ?? "", keys, ...before, ...x };
     if (!live) return;
@@ -250,7 +255,8 @@ export function startApp() {
   /** Buka lagi langkah bayar ZEC untuk tiket yang sudah punya alamat setor. */
   function awaitZec() {
     ticket = deposit = null;
-    zecTx = "";
+    zecTx = pendingZec(saved.find((s) => s.keys[0] === keys[0]), Date.now());
+    reopened = true;
     withZec = true;
     pack = Math.max(0, PACKS.indexOf(keys.length));
     go("pay");
@@ -299,6 +305,7 @@ export function startApp() {
     told(say("Approve it in NoirWallet. Making the private payment can take a minute.", "Setujui di NoirWallet. Bikin pembayaran privatnya bisa sampai semenit."));
     try {
       zecTx = await payTestZec(deposit.address, deposit.zec);
+      remember({ batch: 0, left: keys, zec: zecTx, sentAt: Date.now() });
       busy = problem = "";
       draw();
     } catch (e) {
@@ -398,12 +405,14 @@ export function startApp() {
     const goal = live ? to.trim() : randomAddress();
     if (!/^0x[0-9a-fA-F]{40}$/.test(goal)) return fail("alamat", say("That is not a BNB Chain address. It starts with 0x and has 42 characters.", "Itu bukan alamat BNB Chain. Depannya 0x dan panjangnya 42 karakter."));
     news = "";
+    let paidNow = false;
     try {
       // Satu-satu berarti satu tiket per klik, supaya alamat dan akunnya bisa diganti di antaranya.
       const now = live && !together ? ticket!.left.slice(0, 1) : ticket!.left;
       await driver.collect(ticket!.batch, now, goal, viaServer(), told, (done, list) => {
-        sentTo.add(goal);
+        if (!live || list.some((x) => x.tx)) sentTo.add(goal);
         collected.push(...list);
+        paidNow ||= list.some((x) => x.tx);
         remember({ batch: ticket!.batch, left: ticket!.left.filter((k) => !done.includes(k)) });
       });
       void board();
@@ -411,7 +420,8 @@ export function startApp() {
       if (!live || !more) return go("done");
       to = "";
       go("collect");
-      news = say(`Paid. ${more} ${more > 1 ? "tickets" : "ticket"} left.`, `Cair. Sisa ${more} tiket.`);
+      news = paidNow ? say(`Paid. ${more} ${more > 1 ? "tickets" : "ticket"} left.`, `Cair. Sisa ${more} tiket.`)
+        : say(`That ticket was already collected. ${more} left to try.`, `Tiket itu sudah pernah diambil. Sisa ${more} buat dicoba.`);
       draw();
     } catch (e) {
       fail(e, why(e, say("Not everything was collected. Your tickets are still safe. Try again.", "Belum semuanya keambil. Tiket lu masih aman. Coba lagi.")));
@@ -595,6 +605,7 @@ export function startApp() {
         ...(deposit === "none" ? [p(say("The contract could not be read, so there is no address yet.", "Kontraknya gagal dibaca, jadi alamatnya belum ada."), "bad"), actions(button(say("Try again", "Coba lagi"), () => { deposit = null; draw(); }))]
           : [
             el("p", { id: "zec-state", role: "status" }, to_ ? zecState() : say("Asking the contract for the address.", "Minta alamatnya ke kontrak.")),
+            ...(reopened && !zecTx && to_ ? [p(say("Already paid for these tickets? Don’t pay again. A payment shows here a few minutes after it is sent, and a second one can’t be returned.", "Sudah pernah bayar tiket ini? Jangan bayar lagi. Pembayaran baru kelihatan di sini beberapa menit setelah dikirim, dan pembayaran kedua nggak bisa dikembalikan."), "bad")] : []),
             ...(zecTx ? [el("a", { className: "tx", href: zcashTx(zecTx), target: "_blank", rel: "noopener noreferrer" }, say("See the payment on Zcash Testnet", "Lihat pembayarannya di Zcash Testnet"))]
               : to_ ? [actions(button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec), copyButton(say("Copy address", "Salin alamat"), to_.address), copyButton(say("Copy amount", "Salin jumlah"), to_.zec))] : []),
             p(say("The contract makes this address from your ticket codes, so anyone can match the payment to the ticket. You need no BNB. Payung’s server watches Zcash Testnet and confirms the payment to the contract, so you trust it for that step.", "Alamat ini dibuat kontrak dari kode tiket lu, jadi siapa pun bisa mencocokkan pembayaran dan tiketnya. Lu nggak butuh BNB. Server Payung memantau Zcash Testnet lalu melapor ke kontrak, jadi di langkah ini lu percaya ke server itu."), "note"),
@@ -678,7 +689,9 @@ export function startApp() {
         : say("One ticket per click. To keep them apart, use a new address and another account for each, with some time in between.", "Satu tiket tiap klik. Biar nggak nyambung, tiap tiket pakai alamat baru dan akun lain, kasih jeda juga.");
       const note = p(howText(), "note");
       return [
-        ...head, goal, hint,
+        ...head,
+        ...(status && status.tickets <= ticket!.keys.length ? [p(say("Every ticket in this batch is yours, so anyone can match this payout to your purchase. The proof can’t hide you without other buyers.", "Semua tiket di rombongan ini punya lu, jadi siapa pun bisa mencocokkan pencairan ini dengan pembelian lu. Tanpa pembeli lain, buktinya nggak bisa nyembunyiin lu."), "bad")] : []),
+        goal, hint,
         ...(left > 1 ? [how, note] : []),
         ...signing(button(say(`Collect ${usd(each * now, 2)}`, `Ambil ${usd(each * now, 2)}`), () => withWallet(collect)),
           button(say("Use an example address", "Pakai alamat contoh"), () => { input.value = randomAddress(); check(); }, false),

@@ -2,8 +2,8 @@
 import type { Batch, Phase } from "./chain.ts";
 import { deployment, type Address } from "./deployment.ts";
 import { payout } from "./price.ts";
-import { ask, relay } from "./relay.ts";
-import { claimMessage, claimScope, pickBatch, proofFiles, work, type Network } from "./ticket.ts";
+import { ask, relay, RelayError } from "./relay.ts";
+import { claimMessage, claimScope, maybeLeft, pickBatch, proofFiles, work, type Network } from "./ticket.ts";
 import { num, say } from "./ui.ts";
 import { account } from "./wallet.ts";
 
@@ -29,7 +29,7 @@ export interface Driver {
   collect(batch: number, keys: string[], to: string, viaServer: boolean, told: Told, paid: (keys: string[], p: Paid[]) => void): Promise<void>;
   /** Rombongan tiket ini. Kalau kodenya pernah disalin orang, yang masih bisa dicairkan didahulukan. */
   find(commitments: string[], keys: string[]): Promise<number | null>;
-  /** Tiket yang belum pernah diambil, menurut kontrak. */
+  /** Tiket yang mungkin belum diambil. Sengaja tidak menanyakan tandanya, lihat maybeLeft. */
   unused(batch: number, keys: string[]): Promise<string[]>;
   now(): number;
 }
@@ -99,10 +99,11 @@ export async function testnetDriver(): Promise<Driver> {
   };
   const steps = (told: Told) => (stage: "sign" | "mine") =>
     told(stage === "sign" ? say("Confirm once in your wallet", "Klik Confirm sekali di dompet lu") : say("Sent. Waiting for the network", "Terkirim. Nunggu jaringan"));
-  async function unused(batch: number, keys: string[]) {
-    const { nullifiers } = await work("marks", { keys, scope: String(claimScope(97n, pool, BigInt(batch))) });
-    const used = await Promise.all(nullifiers.map((n) => chain.isUsed(batch, n)));
-    return keys.filter((_, i) => !used[i]);
+  const unused = async (batch: number, keys: string[]) => maybeLeft(await chain.getBatch(batch), keys);
+  /** Tiket diambil dari depan, jadi kalau yang terakhir sudah terpakai, semuanya sudah. Cukup satu tanda yang ditanyakan. */
+  async function lastUsed(batch: number, keys: string[]) {
+    const { nullifiers } = await work("marks", { keys: keys.slice(-1), scope: String(claimScope(97n, pool, BigInt(batch))) });
+    return chain.isUsed(batch, nullifiers[0]!);
   }
   const shape = (b: Batch): Status => ({ id: b.id, phase: b.phase, until: b.until, tickets: b.tickets, payout: b.payout });
   return {
@@ -123,27 +124,47 @@ export async function testnetDriver(): Promise<Driver> {
     },
     async collect(batch, keys, to, viaServer, told, paid) {
       const members = await chain.getMembers(batch);
-      const all: { key: string; proof: Awaited<ReturnType<typeof prove>> }[] = [];
+      let all: { key: string; proof: Awaited<ReturnType<typeof prove>> }[] = [];
+      /** Sisihkan yang sudah diambil sebelumnya, dari perangkat lain misalnya. */
+      const dropUsed = async () => {
+        const used = await Promise.all(all.map((x) => chain.isUsed(batch, x.proof.nullifier)));
+        all.forEach((x, i) => used[i] && paid([x.key], [{ nullifier: x.proof.nullifier }]));
+        all = all.filter((_, i) => !used[i]);
+      };
       for (const [i, key] of keys.entries()) {
         told(making(i + 1, keys.length));
-        const proof = await prove(key, members, to, 97n, pool, batch, told);
-        if (await chain.isUsed(batch, proof.nullifier)) paid([key], [{ nullifier: proof.nullifier }]); // sudah diambil sebelumnya, dari perangkat lain misalnya
-        else all.push({ key, proof });
+        all.push({ key, proof: await prove(key, members, to, 97n, pool, batch, told) });
       }
-      if (!all.length) return;
       if (viaServer) {
         told(say("Payung's server is sending it", "Server Payung lagi ngirim"));
-        const sent = await ask<{ tx: string }>("claim", { batch, to, proofs: all.map((x) => x.proof) });
+        // Servernya sudah mengecek tanda tiket. Simpul jaringan tidak ditanya dari sini, supaya ia tidak
+        // bisa memasangkan alamat internet yang dulu membeli dengan tanda tiket yang sekarang cair.
+        const send = () => ask<{ tx: string }>("claim", { batch, to, proofs: all.map((x) => x.proof) });
+        const sent = await send().catch(async (e) => {
+          if (!(e instanceof RelayError) || e.message !== "TicketAlreadyUsed") throw e;
+          if (all.length === 1) {
+            paid([all[0]!.key], [{ nullifier: all[0]!.proof.nullifier }]);
+            return null;
+          }
+          await dropUsed();
+          return all.length ? send() : null;
+        });
+        if (!sent) return;
         paid(all.map((x) => x.key), all.map((x) => ({ tx: sent.tx, nullifier: x.proof.nullifier })));
         return;
       }
+      await dropUsed();
+      if (!all.length) return;
       const tx = await chain.claim(signer(), batch, to as Address, all.map((x) => x.proof), steps(told));
       paid(all.map((x) => x.key), all.map((x) => ({ tx, nullifier: x.proof.nullifier })));
     },
     async find(commitments, keys) {
       const ids = await chain.findBatches(commitments);
       if (ids.length < 2) return ids[0] ?? null;
-      const all = await Promise.all(ids.map(async (id) => ({ ...(await chain.getBatch(id)), left: (await unused(id, keys)).length })));
+      const all = await Promise.all(ids.map(async (id) => {
+        const b = await chain.getBatch(id);
+        return { ...b, left: b.claimed && (await lastUsed(id, keys)) ? 0 : keys.length };
+      }));
       return pickBatch(all);
     },
     unused,
