@@ -3,7 +3,7 @@ import type { Board, Batch } from "./chain.ts";
 import { deployment, SCAN, short } from "./deployment.ts";
 import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
 import { COVER, payout, premium, presets, spot, today } from "./price.ts";
-import { BackupError, pendingZec, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
+import { BackupError, keepBest, pendingZec, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
 import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./ui.ts";
 import { account, detail, isNo, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
@@ -36,10 +36,7 @@ function load(): Saved[] {
 }
 function keep(list: Saved[]) {
   try {
-    // Yang boleh terlupa duluan: tiket yang sudah habis diambil, lalu pesanan yang belum dibayar.
-    const worth = (s: Saved) => (s.left.length ? (s.batch ? 0 : 1) : 2);
-    const kept = new Set([...list].sort((a, b) => worth(a) - worth(b)).slice(0, 100));
-    localStorage.setItem(STORE, JSON.stringify(list.filter((s) => kept.has(s))));
+    localStorage.setItem(STORE, JSON.stringify(keepBest(list, 100)));
   } catch {
     // Penyimpanan diblokir: file cadangan tetap jadi satu-satunya simpanan.
   }

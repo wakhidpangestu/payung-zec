@@ -1,4 +1,4 @@
-// Dompet BNB Chain (EIP-6963) dan dompet Zcash (NoirWallet). Tanpa tampilan.
+// Dompet BNB Chain (EIP-6963) dan dompet Zcash (NoirWallet, lewat Zcash Wallet Adapter). Tanpa tampilan.
 import type { EIP1193Provider } from "viem";
 import type { Address } from "./deployment.ts";
 import { WalletError } from "./wallet-error.ts";
@@ -230,13 +230,26 @@ export async function useTestnet() {
 
 // ---------------------------------------------------------------- Zcash
 
-type Noir = NonNullable<ReturnType<(typeof import("@noir-wallet/sdk"))["getNoirWallet"]>>;
+type Noir = import("@rhea-finance/zcash-wallet-adapter/noir-wallet").NoirZcashWalletAdapter;
 type Shown = { shielded: string; transparent: string };
 let noirTurn = 0; // naik tiap sambung atau putus, supaya jawaban lama tidak menimpa yang baru
-let heard: Noir | null = null;
+let asking = false; // jendela izin NoirWallet sedang terbuka
 let misses = 0;
 
-const getNoir = async () => (await import("@noir-wallet/sdk")).getNoirWallet();
+let adapter: Promise<Noir> | null = null;
+/** Adapter NoirWallet, atau null kalau dompetnya tidak terpasang di browser ini. */
+async function getNoir(): Promise<Noir | null> {
+  adapter ??= import("@rhea-finance/zcash-wallet-adapter/noir-wallet").then(({ NoirZcashWalletAdapter }) => {
+    const noir = new NoirZcashWalletAdapter({ network: "testnet", detectionTimeout: 1000 });
+    hear(noir);
+    return noir;
+  }).catch((e) => {
+    adapter = null; // gagal diunduh: boleh dicoba lagi
+    throw e;
+  });
+  const noir = await adapter;
+  return (await noir.detect()) ? noir : null;
+}
 const within = <T>(p: Promise<T>, ms = 8000) =>
   Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("no answer")), ms))]);
 
@@ -258,29 +271,37 @@ function forgetZcash() {
   setZcash(null);
 }
 
-/** NoirWallet mengabari: alamat berarti tersambung, daftar kosong berarti terkunci, null berarti izinnya dicabut. */
+/** Kabar dari NoirWallet: akun atau jaringan berganti, terkunci, atau izinnya dicabut. */
 function hear(noir: Noir) {
-  if (heard === noir) return;
-  heard = noir;
-  noir.zcash.on("accountsChanged", (a: Shown | [] | null) => {
-    if (!stored(NOIR) && !zcash) return;
-    if (a === null) forgetZcash();
-    else if (Array.isArray(a)) zcash && setZcash({ ...zcash, balance: undefined, state: "locked" });
-    else void refreshZcash();
+  noir.on("accountChanged", () => void refreshZcash());
+  noir.on("chainChanged", () => void refreshZcash());
+  // Saat dikunci, NoirWallet mengirim daftar akun kosong. Adapter melaporkannya sebagai galat dengan daftar itu di `cause`.
+  noir.on("error", (e) => {
+    if (zcash && Array.isArray(e.cause) && !e.cause.length) setZcash({ ...zcash, balance: undefined, state: "locked" });
+  });
+  // Selama kita sendiri yang membaca, hasil bacaannya yang menentukan: terkunci juga dilaporkan sebagai putus.
+  noir.on("disconnect", () => {
+    if (!reading && !asking) forgetZcash();
   });
 }
+
+/** Belum tersambung berarti terkunci atau belum diizinkan, bukan galat. */
+const notConnected = (e: unknown) => {
+  if ((e as { code?: unknown }).code === "WALLET_NOT_CONNECTED") return null;
+  throw e;
+};
 
 let reading: Promise<void> | null = null;
 /** Baca ulang akun dan saldo NoirWallet tanpa memunculkan jendela apa pun. */
 export const refreshZcash = () => (reading ??= readZcash().finally(() => (reading = null)));
 async function readZcash() {
-  if (!stored(NOIR) && !zcash) return;
+  if (asking || (!stored(NOIR) && !zcash)) return;
   const turn = noirTurn;
   const noir = await getNoir();
-  if (!noir) return;
-  hear(noir);
+  if (!noir || asking) return;
   try {
-    const got = await within(noir.zcash.getAccounts());
+    // Sambungan diam-diam tidak pernah membuka jendela izin, dan sekaligus menyalakan kabar dari dompet.
+    const got = await within(noir.isConnected ? noir.getAccounts() : noir.connect({ silent: true }).catch(notConnected));
     if (turn !== noirTurn) return;
     misses = 0;
     if (!got) return void (zcash && setZcash({ ...zcash, balance: undefined, state: "locked" }));
@@ -290,7 +311,7 @@ async function readZcash() {
     if (turn === noirTurn && ++misses > 1 && zcash) setZcash({ ...zcash, balance: undefined, state: "silent" });
     return;
   }
-  const balance = await within(noir.zcash.getBalance(), 20_000).catch((e) => (/lock/i.test(detail(e).text) ? "locked" as const : null));
+  const balance = await within(noir.getBalance(), 20_000).catch((e) => (/lock/i.test(detail(e).text) ? "locked" as const : null));
   if (turn !== noirTurn || !zcash) return;
   if (balance === "locked") return setZcash({ ...zcash, balance: undefined, state: "locked" });
   // Belum sinkron berarti belum tahu, bukan nol.
@@ -301,16 +322,18 @@ async function readZcash() {
 export async function connectZcash() {
   const noir = await getNoir();
   if (!noir) throw new WalletError("missing");
+  asking = true;
   try {
-    const got = await noir.zcash.connect();
+    const got = await noir.connect();
     noirTurn++;
     misses = 0;
     showZcash(got);
     store("1", NOIR);
-    hear(noir);
   } catch (e) {
     if (e instanceof WalletError) throw e;
     throw new WalletError(isNo(e) ? "rejected" : "failed", detail(e).text);
+  } finally {
+    asking = false;
   }
   await reading;
   void refreshZcash();
@@ -327,7 +350,7 @@ export async function payTestZec(to: string, amount: string): Promise<string> {
 }
 export async function disconnectZcash() {
   forgetZcash();
-  await (await getNoir())?.zcash.disconnect().catch(() => undefined);
+  await (await getNoir())?.disconnect().catch(() => undefined);
 }
 
 // ---------------------------------------------------------------- selalu terbaru

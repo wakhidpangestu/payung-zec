@@ -8,6 +8,7 @@
     "prebuild": "node scripts/copy-proof-files.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "example": "node examples/zec-ticket.ts",
     "test": "node --test test/*.test.ts",
     "deployment": "node scripts/deployment.mjs",
     "check": "node scripts/check.ts",
@@ -16,7 +17,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@noble/hashes": "^1.8.0",
-    "@noir-wallet/sdk": "2.2.1",
+    "@rhea-finance/zcash-wallet-adapter": "0.2.14",
     "@semaphore-protocol/group": "4.14.5",
     "@semaphore-protocol/identity": "4.14.5",
     "@semaphore-protocol/proof": "4.14.5",
@@ -28,6 +29,14 @@
     "@zk-kit/semaphore-artifacts": "4.13.0",
     "ethers": "^6.13.4",
     "typescript": "^5.9",
+    "unused": "file:stubs/unused",
     "vite": "8.4.6"
+  },
+  "overrides": {
+    "@rhea-finance/zcash-wallet-adapter": {
+      "@rhea-finance/crosschain-sdk": "$unused",
+      "@walletconnect/sign-client": "$unused",
+      "qrcode": "$unused"
+    }
   }
 }

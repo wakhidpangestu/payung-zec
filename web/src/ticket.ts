@@ -110,6 +110,16 @@ export const ZEC_WAIT = 60 * 60_000;
 export const pendingZec = (s: { zec?: string; sentAt?: number } | undefined, now: number) =>
   s?.zec && s.sentAt && now - s.sentAt < ZEC_WAIT ? s.zec : "";
 
+/**
+ * Simpan paling banyak `max` catatan, urutannya tetap. Yang boleh terlupa duluan: tiket yang sudah habis diambil,
+ * lalu pesanan yang belum dibayar. ZEC yang sudah dikirim tapi belum jadi tiket paling dijaga.
+ */
+export function keepBest<T extends { batch: number; left: string[]; zec?: string }>(list: T[], max: number): T[] {
+  const rank = (s: T) => (!s.left.length ? 3 : s.batch ? 1 : s.zec ? 0 : 2);
+  const kept = new Set([...list].sort((a, b) => rank(a) - rank(b)).slice(0, max));
+  return list.filter((s) => kept.has(s));
+}
+
 export const randomAddress = () =>
   "0x" + Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join("");
 

@@ -27,9 +27,11 @@ The web app is a set of static files that talks to the wallet and to a public BN
 
 1. The browser builds an order from the ticket codes. Everything else in the order is fixed, so the ticket file is enough to rebuild it.
 2. `ZecDesk.depositHash(order)` gives the script hash of a Zcash address made for that order only. The script is `<order hash> OP_DROP <server key> OP_CHECKSIG`. The browser asks the contract for it, not the server.
-3. The user pays that address from a shielded balance, with NoirWallet or any Zcash testnet wallet.
+3. The user pays that address from a shielded balance, with NoirWallet through its Zcash Wallet Adapter, or with any Zcash testnet wallet.
 4. The server finds the payment through a public Zcash node, waits until it is three blocks deep, then signs the order, the Zcash transaction and the amount.
 5. `buyWithZec` checks the signature and the price, creates the tickets and logs `PaidWithZec` with the Zcash transaction id.
+
+To use this flow in your own app, see [INTEGRATION.md](INTEGRATION.md).
 
 To check it yourself, call `depositHash` with the order from the transaction, encode it as a testnet P2SH address, and look at the Zcash transaction named in the event. The money must have gone to that address.
 
@@ -122,7 +124,7 @@ Vite and TypeScript, no framework. The first load is small because the heavy par
 | `scene.ts`, `storm.ts` | 3D umbrella and rain (WebGL2), replay of real past weeks | At start |
 | `price.ts` | Premium and payout, same numbers as the contract | At start |
 | `app.ts`, `drivers.ts` | The ticket flow, for testnet or for practice | At start |
-| `wallet.ts`, `wallet-dialog.ts` | Wallet discovery (EIP-6963), network switch, wallet links | At start |
+| `wallet.ts`, `wallet-dialog.ts` | BNB Chain wallet discovery (EIP-6963), NoirWallet through the [Zcash Wallet Adapter](https://github.com/NoirWallet/zcash-wallet-adapter), network switch, wallet links | At start, the adapter on first use |
 | `chain.ts` | All contract calls (viem) | When the app or live numbers open |
 | `zec.ts` | Zcash deposit address and the NoirWallet payment | At start |
 | `relay.ts` | Talks to the server | At start |
