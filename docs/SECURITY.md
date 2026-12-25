@@ -1,6 +1,6 @@
 # Security review
 
-Date: 24 December 2026, extended on 25 December to cover ZEC payments. Scope: everything in `contracts/src` (seven files, 697 lines), the server in `web/api/relay.ts`, and the parts of the web app that handle tickets and payments. The zero-knowledge circuit is Semaphore's own, unchanged, and was not reviewed here.
+Date: 24 December 2026, extended on 25 December to cover ZEC payments. Scope: the deployed contracts in `contracts/src` (seven files, 697 lines), the server in `web/api/relay.ts`, and the parts of the web app that handle tickets and payments. The zero-knowledge circuit is Semaphore's own, unchanged, and was not reviewed here.
 
 This is the team's own review. **No outside firm has audited these contracts.** No review can promise that code is free of bugs, and this one does not. Do not use the contracts with other people's money before an independent audit.
 
@@ -9,7 +9,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 | Check | Result |
 |---|---|
 | Line-by-line reading, then an attack written for each part | Contracts: 1 vulnerability and 2 design weaknesses. Server and web app: 5 problems. All fixed, see below |
-| Foundry tests | 80 of 80 pass, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
+| Foundry tests | 113 of 113 pass. 80 cover the deployed contracts, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
 | Real zero-knowledge proofs in the claim tests | Generated with the official Semaphore 4.13 files, not mocked |
 | Slither 0.11 | No new problem. The warnings are explained below |
 | Mutation test: break one line, see if a test fails | 252 of 261 broken versions caught. The other 9 behave the same as the original |
@@ -118,6 +118,15 @@ Nine versions still pass every test, because the change makes no difference:
 - **Not tested.** A payment from a real ZEC wallet, ZEC prices from Pyth on mainnet, and a real batch lasting seven days.
 
 `npm audit` lists 14 known problems in the libraries of the web app and the tests. Most are in tools that Semaphore pulls in. One is in `ws`, a WebSocket library that `viem` and `ethers` depend on. The app does not use WebSockets and `ws` is not in the built site. None is in the Solidity code that was deployed.
+
+## Written but not deployed: ZecProofDesk
+
+[`ZecProofDesk`](ARCHITECTURE.md#the-desk-that-checks-zcash-itself) accepts a Zcash payment by checking the block and the transaction in the contract. It would remove the trust in the server and in one Zcash node.
+
+- 33 tests: 12 for the desk, 21 that came with Zelay's code. They cover a payment in an unknown or shallow block, a changed header, a transaction that is not in the block, too little ZEC, one payment used twice and a payment for another order.
+- Mutation test: 19 versions of the desk with one line broken. The first run missed three, which led to two more tests. All 19 are caught now.
+- The code in `src/zcash` was written by the Zelay team. We ran its tests and read the parts we call, but did not review it line by line. We changed one line in `Blake2b.sol`, so that it runs on the same EVM version as our other contracts.
+- It has never been deployed, and no real payment has gone through it.
 
 ## Deployment
 

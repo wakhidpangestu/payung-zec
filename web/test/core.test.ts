@@ -4,6 +4,7 @@ import { AbiCoder, keccak256 } from "ethers";
 import { payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
 import { choosePayment, depositAddress as serverAddress, readHeight, readPayments } from "../api/relay.ts";
+import { firstMessage, paidTo, parseTx, readRaw } from "../src/zcash-tx.ts";
 import { BackupError, claimMessage, claimScope, pickBatch, readBackup, writeBackup } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
@@ -115,4 +116,43 @@ test("kode tiket yang disalin ke rombongan lain tidak menyembunyikan tiket aslin
   assert.equal(pickBatch([b(1, "settled", 0, 5), b(2, "term", 0, 5)]), 2);
   assert.equal(pickBatch([b(1, "settled", 9, 0), b(2, "settled", 4, 5)]), 2);
   assert.equal(pickBatch([]), null);
+});
+
+const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!, (h) => parseInt(h, 16));
+
+test("transaksi Zcash: contoh asli dari blok 4781422 terbaca", () => {
+  // Coinbase versi 7 dari Zcash Testnet, d03f6a55...ee87ab26.
+  const tx = parseTx(bytes("0700008020a387879230e1426ef54800020000bea272feffffffff0100425d8d01000000000200005c00010000000000000000256a234250012fdea63e3e97aeef1b27b1bed065e2f87e8b7c18f4c86bb806ad0766965665440001425d8d01000000000001cc16b15270235d948c1e51adb0aaffe3bd1743355cb06de5ab8ad24545fe34150100216ef54800425d8d01000000000012f09f8cb83a2074617a6d696e65722e636f6d0000"));
+  assert.equal(tx.shielded, false); // tanpa masukan publik, tapi hadiah penambang
+  assert.deepEqual(tx.outputs.map((o) => [o.zats, o.script.length]), [[0n, 74]]);
+});
+
+test("pembayaran ZEC dicocokkan dengan alamat setor di semua versi transaksi", () => {
+  const hash = "11".repeat(20);
+  const out = `01${"9d96040000000000"}17a914${hash}87`; // 300701 zatoshi
+  const input = `01${"22".repeat(36)}00ffffffff`;
+  const v4 = `0400008085202f89`;
+  const v5 = `050000800a27a726${"00".repeat(12)}`;
+  const v7 = (inputs: string) => {
+    const bundle = `${inputs}${out}0000`;
+    return `0700008020a38787${"00".repeat(8)}00010000${(bundle.length / 2).toString(16)}${bundle}00`;
+  };
+  for (const [raw, inputs] of [[`${v4}00${out}`, 0], [`${v5}00${out}`, 0], [`${v5}${input}${out}`, 1], [v7("00"), 0], [v7(`01${"22".repeat(40)}`), 1]] as const) {
+    const tx = parseTx(bytes(raw));
+    assert.equal(tx.shielded, inputs === 0);
+    assert.equal(paidTo(tx, `0x${hash}`), 300_701n);
+    assert.equal(paidTo(tx, "33".repeat(20)), 0n);
+  }
+  assert.throws(() => parseTx(bytes(`${v5}00${out}`.slice(0, -4))));
+  assert.throws(() => parseTx(bytes(`08000080${"00".repeat(40)}`)));
+});
+
+test("jawaban node Zcash: tanpa tanda selesai ditolak, tinggi blok aneh dianggap belum masuk", () => {
+  const frame = (kind: number, part: number[]) => [kind, 0, 0, 0, part.length, ...part];
+  const ok = frame(128, [...new TextEncoder().encode("grpc-status: 0\r\n")]);
+  const body = frame(0, [10, 2, 7, 8, 16, 0xac, 2]);
+  assert.deepEqual(readRaw(firstMessage(Uint8Array.from([...body, ...ok]))), { data: Uint8Array.from([7, 8]), height: 300 });
+  assert.throws(() => firstMessage(Uint8Array.from(body)));
+  const never = [10, 0, 16, ...Array(9).fill(255), 1];
+  assert.equal(readRaw(Uint8Array.from(never)).height, 0);
 });

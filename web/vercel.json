@@ -3,6 +3,7 @@
   "trailingSlash": false,
   "rewrites": [
     { "source": "/app", "destination": "/index.html" },
+    { "source": "/proof", "destination": "/index.html" },
     { "source": "/docs", "destination": "/index.html" },
     { "source": "/docs/:part", "destination": "/index.html" }
   ],

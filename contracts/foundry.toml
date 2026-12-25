@@ -7,7 +7,7 @@ evm_version = "shanghai"
 optimizer = true
 optimizer_runs = 200
 ffi = true # tes membuat bukti Semaphore asli lewat script-ffi/prove.cjs
-fs_permissions = []
+fs_permissions = [{ access = "read", path = "./test/zcash/fixtures" }]
 remappings = [
   "forge-std/=lib/forge-std/src/",
   "@openzeppelin/=node_modules/@openzeppelin/",
@@ -16,6 +16,11 @@ remappings = [
   "@pythnetwork/=node_modules/@pythnetwork/",
   "poseidon-solidity/=node_modules/poseidon-solidity/"
 ]
+
+# Pembaca Zcash di src/zcash butuh pengaturan kompilasi sendiri. Kontrak lain tetap memakai yang di atas,
+# supaya cocok dengan yang sudah terpasang.
+additional_compiler_profiles = [{ name = "zcash", via_ir = true, optimizer_runs = 20000 }]
+compilation_restrictions = [{ paths = "src/zcash/*.sol", via_ir = true }]
 
 [fuzz]
 runs = 512
