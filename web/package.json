@@ -12,6 +12,7 @@
     "test": "node --test test/*.test.ts",
     "deployment": "node scripts/deployment.mjs",
     "check": "node scripts/check.ts",
+    "provider": "node scripts/provider.ts",
     "tests-list": "node scripts/tests-list.mjs"
   },
   "dependencies": {

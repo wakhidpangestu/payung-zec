@@ -27,6 +27,7 @@ Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs n
 | Value for BNB Chain | Zcash has no smart contracts to hold a reserve or pay by rule. BNB Chain does that part, and checks the zero-knowledge proof at payout |
 | Ease of use | [Practice mode](https://payung-zec.vercel.app/app) runs a whole round in the browser. Phone and desktop, English and Indonesian |
 | Where it can go | A [second desk](docs/ARCHITECTURE.md#the-desk-that-checks-zcash-itself) that reads Zcash blocks on BNB Chain, so no server has to be trusted. Written and tested, not deployed |
+| Who would provide the money | [Profit and loss for a provider](docs/PROVIDER.md) on ZEC prices since 2019, worst weeks included. `npm run provider` in `web/` repeats it |
 
 ## Try it
 
@@ -43,6 +44,7 @@ Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs n
 | `contracts/` | Solidity contracts, 113 Foundry tests (80 for the deployed contracts), deploy script |
 | `web/` | Web app in English and Indonesian |
 | `docs/ARCHITECTURE.md` | How the parts fit together |
+| `docs/PROVIDER.md` | What a provider of the reserve would have earned and lost |
 | `docs/SECURITY.md` | Our own review: 11 findings and their fixes, and what can still go wrong |
 | `deployments/bsc-testnet.json` | Addresses, verification and the first full round |
 | `logo/` | Logo files |

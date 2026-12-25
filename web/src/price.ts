@@ -19,9 +19,9 @@ export function payout(start: number, end: number): number {
   return Math.min(MAX_PAYOUT, Math.max(0, COVER * FLOOR - (COVER * end) / start));
 }
 
-function volatility(at: number, days: number): number {
+function volatility(prices: readonly number[], at: number, days: number): number {
   const returns: number[] = [];
-  for (let i = at - days + 1; i <= at; i++) returns.push(Math.log(closes[i]! / closes[i - 1]!));
+  for (let i = at - days + 1; i <= at; i++) returns.push(Math.log(prices[i]! / prices[i - 1]!));
   const mean = returns.reduce((a, b) => a + b, 0) / days;
   const variance = returns.reduce((a, b) => a + (b - mean) ** 2, 0) / (days - 1);
   return Math.sqrt(variance * 365);
@@ -42,8 +42,8 @@ function put(strike: number, sigma: number): number {
 }
 
 /** Premi satu tiket kalau dijual pada hari ke-`at`. Memakai data sampai 90 hari sebelumnya. */
-export function premium(at = today): number {
-  const sigma = Math.max(volatility(at, 30), volatility(at, Math.min(90, at)), 0.8);
+export function premium(at = today, prices = closes): number {
+  const sigma = Math.max(volatility(prices, at, 30), volatility(prices, at, Math.min(90, at)), 0.8);
   const fair = COVER * (put(FLOOR, sigma) - put(FLOOR - MAX_PAYOUT / COVER, sigma));
   return Math.max(0.5, Math.ceil(fair * 1.25 * 100) / 100);
 }
