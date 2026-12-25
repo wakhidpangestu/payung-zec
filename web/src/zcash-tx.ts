@@ -47,8 +47,8 @@ export function readRaw(message: Uint8Array): { data: Uint8Array; height: number
 }
 
 export interface ZcashTx {
-  /** Jumlah masukan dari alamat publik. Nol berarti dananya keluar dari saldo privat. */
-  publicInputs: number;
+  /** Benar kalau dananya keluar dari saldo privat: tanpa masukan publik, dan bukan hadiah penambang. */
+  shielded: boolean;
   outputs: { script: string; zats: bigint }[];
 }
 class Reader {
@@ -71,12 +71,12 @@ class Reader {
   }
 }
 function transparent(r: Reader): ZcashTx {
-  const publicInputs = r.size();
-  for (let n = 0; n < publicInputs; n++) {
+  const inputs = r.size();
+  for (let n = 0; n < inputs; n++) {
     r.take(36);
     r.take(r.size() + 4);
   }
-  return { publicInputs, outputs: outputs(r) };
+  return { shielded: inputs === 0, outputs: outputs(r) };
 }
 const outputs = (r: Reader) => {
   const list: ZcashTx["outputs"] = [];
@@ -95,19 +95,21 @@ export function parseTx(tx: Uint8Array): ZcashTx {
   if (version !== "80000007:8787a320") throw new Error("versi transaksi Zcash belum dikenal");
   // Versi 7 (ZIP 248): perubahan nilai, lalu bungkusan bernomor. Bungkusan 0 adalah bagian publik.
   r.take(8); // cabang aturan, batas blok
+  const found: ZcashTx = { shielded: true, outputs: [] };
   for (let n = r.size(); n > 0; n--) r.size(), r.size(), r.take(8);
   for (let n = r.size(); n > 0; n--) {
     const kind = r.size();
     const variant = r.size();
     const bundle = new Reader(r.take(r.size()));
+    if (kind === 1) found.shielded = false; // hadiah penambang juga tidak punya masukan
     if (kind !== 0) continue;
     if (variant !== 0) throw new Error("bungkusan publik belum dikenal");
     const inputs = bundle.size();
     bundle.take(inputs * 40);
-    const list = outputs(bundle);
-    return { publicInputs: inputs + bundle.size(), outputs: list }; // ditambah masukan publik pascakuantum
+    found.outputs = outputs(bundle);
+    if (inputs + bundle.size() > 0) found.shielded = false; // ditambah masukan publik pascakuantum
   }
-  return { publicInputs: 0, outputs: [] };
+  return found;
 }
 
 /** Jumlah yang diterima satu alamat P2SH dalam transaksi ini. `hash` 20 byte dari kontrak. */

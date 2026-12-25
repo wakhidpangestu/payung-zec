@@ -123,7 +123,7 @@ const bytes = (hex: string) => Uint8Array.from(hex.match(/../g)!, (h) => parseIn
 test("transaksi Zcash: contoh asli dari blok 4781422 terbaca", () => {
   // Coinbase versi 7 dari Zcash Testnet, d03f6a55...ee87ab26.
   const tx = parseTx(bytes("0700008020a387879230e1426ef54800020000bea272feffffffff0100425d8d01000000000200005c00010000000000000000256a234250012fdea63e3e97aeef1b27b1bed065e2f87e8b7c18f4c86bb806ad0766965665440001425d8d01000000000001cc16b15270235d948c1e51adb0aaffe3bd1743355cb06de5ab8ad24545fe34150100216ef54800425d8d01000000000012f09f8cb83a2074617a6d696e65722e636f6d0000"));
-  assert.equal(tx.publicInputs, 0);
+  assert.equal(tx.shielded, false); // tanpa masukan publik, tapi hadiah penambang
   assert.deepEqual(tx.outputs.map((o) => [o.zats, o.script.length]), [[0n, 74]]);
 });
 
@@ -139,7 +139,7 @@ test("pembayaran ZEC dicocokkan dengan alamat setor di semua versi transaksi", (
   };
   for (const [raw, inputs] of [[`${v4}00${out}`, 0], [`${v5}00${out}`, 0], [`${v5}${input}${out}`, 1], [v7("00"), 0], [v7(`01${"22".repeat(40)}`), 1]] as const) {
     const tx = parseTx(bytes(raw));
-    assert.equal(tx.publicInputs, inputs);
+    assert.equal(tx.shielded, inputs === 0);
     assert.equal(paidTo(tx, `0x${hash}`), 300_701n);
     assert.equal(paidTo(tx, "33".repeat(20)), 0n);
   }

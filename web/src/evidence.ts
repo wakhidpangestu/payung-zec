@@ -209,12 +209,12 @@ export async function checkZec(hash: string): Promise<Finding> {
   const links = [txLink(["Tickets on BSC", "Tiket di BSC"], hash), { name: ["Payment on Zcash", "Pembayaran di Zcash"] as Two, url: zcashTx(zcash.slice(2)) }];
   if (!tx.height || got < zats || !got)
     return { ok: false, links, text: [`The contract counted ${zatsToZec(zats)} test ZEC, but Zcash Testnet shows ${zatsToZec(got)} at ${short(address)}.`, `Kontrak mencatat ${zatsToZec(zats)} ZEC mainan, tapi di Zcash Testnet ${short(address)} cuma menerima ${zatsToZec(got)}.`] };
-  const hidden = tx.publicInputs === 0;
+  const hidden = tx.shielded;
   return {
     ok: true, links,
     text: [
-      `${zatsToZec(got)} test ZEC reached ${short(address)}, the address the contract made for this order, in Zcash block ${tx.height}. It became tickets in batch ${id}. ${hidden ? "The money came from a shielded balance, so no sender address is shown." : "It was paid from a public address, so the sender is visible."}`,
-      `${zatsToZec(got)} ZEC mainan sampai di ${short(address)}, alamat yang dibuat kontrak khusus buat pesanan ini, di blok Zcash ${tx.height}. Jadi tiket di rombongan ${id}. ${hidden ? "Uangnya keluar dari saldo privat, jadi alamat pengirimnya nggak kelihatan." : "Dibayar dari alamat publik, jadi pengirimnya kelihatan."}`,
+      `${zatsToZec(got)} test ZEC reached ${short(address)}, the address the contract made for this order, in Zcash block ${tx.height}. It became tickets in batch ${id}. ${hidden ? "The money came from a shielded balance, so no sender address is shown." : "It did not come from a shielded balance, so its source is visible."}`,
+      `${zatsToZec(got)} ZEC mainan sampai di ${short(address)}, alamat yang dibuat kontrak khusus buat pesanan ini, di blok Zcash ${tx.height}. Jadi tiket di rombongan ${id}. ${hidden ? "Uangnya keluar dari saldo privat, jadi alamat pengirimnya nggak kelihatan." : "Uangnya bukan dari saldo privat, jadi asalnya kelihatan."}`,
     ],
   };
 }
