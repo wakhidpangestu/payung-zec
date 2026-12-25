@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AbiCoder, keccak256 } from "ethers";
 import { NoirZcashWalletAdapter } from "@rhea-finance/zcash-wallet-adapter/noir-wallet";
-import { payout, premium, presets, spot, today, year } from "../src/price.ts";
+import { closes, dateOf, payout, premium, presets, spot, today, year } from "../src/price.ts";
+import { dayOf, prices, rounds, summary, worst } from "../scripts/provider.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
 import {
   buildZcash, choosePayment, depositAddress as serverAddress, payToKey, pickCoins, publicKey, readHeight, readPayments, tooManyDemos, zcashFee, type Coin,
@@ -16,6 +17,17 @@ const abi = AbiCoder.defaultAbiCoder();
 test("premi 24 Desember sama dengan dokumen konsep", () => {
   assert.equal(spot, 728.3);
   assert.equal(premium(today), 2.19);
+});
+
+test("hitungan penyedia dana memakai harga yang sama dengan web, dan cocok dengan dokumen", () => {
+  const from = prices.length - closes.length;
+  assert.equal(dayOf(from), dateOf(0).toISOString().slice(0, 10));
+  assert.deepEqual(prices.slice(from, -1), closes.slice(0, -1)); // hari terakhir di web belum tutup
+  const all = summary(rounds);
+  assert.equal(all.premium.toFixed(2), "1.07");
+  assert.equal(all.payout.toFixed(2), "0.40");
+  assert.equal(worst(1)[0]!.day, "2020-03-04");
+  assert.equal(worst(1)[0]!.payout, 30);
 });
 
 test("ganti rugi: nol sampai turun 20%, mentok $30", () => {
