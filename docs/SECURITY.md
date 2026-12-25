@@ -132,7 +132,7 @@ Nine versions still pass every test, because the change makes no difference:
 - **The BNB Chain node sees internet addresses.** The browser reads from public nodes. They see which ticket codes a visitor asks about when buying, and which payout they send if they use their own wallet.
 - **Timing.** Collecting right after a batch ends, or several tickets in a row, can tie tickets together.
 - **The server sees internet addresses.** It could link a ZEC payment and a payout that come from the same connection. It keeps no records, but nobody can check that from outside.
-- **The server can be drained.** Payouts are free to request, so someone could use up its test BNB with valid tickets. It then switches off and wallets take over. A mainnet version should charge the fee that the contract already supports.
+- **The server can be drained.** Payouts are free to request, so someone could use up its test BNB with valid tickets. Free tries with Payung’s own test ZEC stop earlier, at 0.02 test BNB or 80 tries a day, so they cannot use up the rest. It then switches off and wallets take over. A mainnet version should charge the fee that the contract already supports.
 - **Copied ticket codes.** Someone can buy tickets using codes copied from another pending purchase. The victim's purchase then fails in that batch and the money can be refunded. The attacker has paid for tickets only the victim can collect.
 - **Wrong token.** Tokens other than USDT sent to a one-time address stay there.
 - **Lost ticket file.** The secret codes exist only in the buyer's file and browser. Nobody can restore them.

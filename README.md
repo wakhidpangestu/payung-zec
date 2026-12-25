@@ -34,7 +34,7 @@ Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs n
 
 - **Practice mode** needs no wallet. [Open the app](https://payung-zec.vercel.app/app) and choose Practice.
 - **BSC Testnet** needs a wallet and a little free test BNB for gas. The contract gives you the test dollars. A round takes three minutes: one minute of sale, then two minutes that stand for seven days.
-- **Test ZEC** pays for tickets with a shielded payment on Zcash Testnet. You need NoirWallet or any Zcash testnet wallet and free test ZEC, but no BNB. The contract makes a Zcash address for each order, so anyone can match the payment to the tickets. [How it works and what you trust](docs/ARCHITECTURE.md#a-zec-payment-on-testnet).
+- **Test ZEC** pays for tickets with a shielded payment on Zcash Testnet. You need NoirWallet or any Zcash testnet wallet and free test ZEC, but no BNB. No wallet? For one ticket, press **No wallet? Payung pays**, and the server sends real test ZEC to your order. The contract makes a Zcash address for each order, so anyone can match the payment to the tickets. [How it works and what you trust](docs/ARCHITECTURE.md#a-zec-payment-on-testnet).
 
 ## What is in here
 

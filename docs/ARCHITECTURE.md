@@ -33,6 +33,8 @@ The web app is a set of static files that talks to the wallet and to a public BN
 
 To use this flow in your own app, see [INTEGRATION.md](INTEGRATION.md).
 
+**Without a wallet.** For one ticket, the server can make the payment in step 3 itself, from a public address (`demo` in `api/relay.ts`). It is a real Zcash Testnet transaction, and steps 4 and 5 do not know the difference. It shows the route, not the privacy: everyone can see that Payung paid. Once a ticket exists, its test ZEC goes back to that public address and pays for the next try, whoever paid it. The limit for everyone together is 15 tries an hour and 80 a day, counted from the Zcash chain.
+
 To check it yourself, call `depositHash` with the order from the transaction, encode it as a testnet P2SH address, and look at the Zcash transaction named in the event. The money must have gone to that address.
 
 **What you trust.** The contract cannot read Zcash. A dishonest server, or a dishonest Zcash node that the server reads, could confirm a payment that never happened, or refuse to confirm a real one, and it holds the test ZEC that was paid. It cannot take, change or block tickets that already exist.
