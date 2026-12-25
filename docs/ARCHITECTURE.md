@@ -39,6 +39,23 @@ To check it yourself, call `depositHash` with the order from the transaction, en
 
 **What is pretend.** The ZEC, the dollars and the price. The test ZEC is not swapped: the contract prints test dollars once the payment is confirmed. On mainnet a swap service such as NEAR Intents would send real USDT to the order's PayBox and no signature would be needed. That route has not been tried with real money.
 
+## The desk that checks Zcash itself
+
+`ZecProofDesk` does the same job as `ZecDesk` without the server's signature. **It is written and tested, but not deployed.** The live site uses `ZecDesk`.
+
+1. `ZcashHeaderChain` starts from one known Zcash block and accepts new headers from anyone. It checks each header's proof of work (Equihash) and difficulty, and follows the chain with the most work.
+2. The buyer pays the same kind of one-order address as today.
+3. Anyone calls `buyWithZecProof(order, proof)` with the block header, the transaction parts and the path to the block's Merkle root.
+4. The desk works out the transaction id itself, checks that it is in a block six deep, and adds up what it paid to this order's address. If that covers the price, the tickets are made.
+
+No key can fake a payment here. What is still trusted: the first block, and that Zcash miners do not build on a block with an invalid transaction. Zcash Testnet has little mining power, so that is weaker there than on mainnet. The deposited ZEC still belongs to the holder of the desk's Zcash key.
+
+The tests follow 60 real Zcash Testnet blocks and prove real transactions in them. The desk itself is tested with made-up blocks, because no real payment to it exists yet.
+
+**Why it is not live.** Each header costs about 413,000 gas in batches of 20. Following every Zcash block takes about 1.4 billion gas a day. That is about 0.14 BNB a day at 0.1 gwei. Checking only the blocks around a payment, from a recent starting block, costs about 25 million gas. Headers also have to come from a Zcash full node, because the public light wallet server does not return them whole.
+
+The header chain and transaction reader come from [Zelay](https://github.com/samraddhsingh20/zelay-bnb), another project in this hackathon, under the MIT licence.
+
 ## Contracts
 
 | File | Job |
@@ -110,6 +127,8 @@ Vite and TypeScript, no framework. The first load is small because the heavy par
 | `zec.ts` | Zcash deposit address and the NoirWallet payment | At start |
 | `relay.ts` | Talks to the server | At start |
 | `api/relay.ts` | The server: ZEC payments, payouts and finishing a test batch | Runs on Vercel |
+| `evidence.ts`, `zcash-tx.ts` | Checks of the recorded rounds against public nodes. Also run by `npm run check` | When the proof page opens |
+| `proof.ts` | The proof page | When the proof page opens |
 | `docs.ts` | The docs pages | When docs open |
 | `ticket-worker.ts` | Secret codes and proofs, off the main thread | When tickets are made |
 | `public/zk/` | Semaphore proof files, about 4.4 MB | When collecting |
@@ -125,6 +144,6 @@ Runs without a wallet or network. The codes, the file and the proofs are real. T
 ## Not built yet
 
 - Paying for a ticket with real ZEC on mainnet. `PayBox` is ready for it, but it has not been tried.
-- A Zcash light client in the contract, which would remove the trust in the server.
+- Running the desk that checks Zcash itself. The contract exists, the service that brings it headers does not.
 - Mobile wallets through WalletConnect. Phone users open the site inside their wallet's own browser.
 - A service that sends the prices on mainnet.

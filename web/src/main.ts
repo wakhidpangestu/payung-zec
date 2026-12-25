@@ -82,8 +82,8 @@ function quote() {
   $("get").classList.toggle("good", back > 0);
   const zec = num(cost / spot, 4);
   $("pay-note").textContent = say(
-    `${tickets} ${tickets > 1 ? "tickets" : "ticket"}, about ${zec} ZEC plus a small swap fee. Pays if ZEC ends below ${usd(spot * FLOOR, 2)}. If it doesn’t, the ${usd(cost, 2)} is gone.`,
-    `${tickets} tiket, sekitar ${zec} ZEC plus biaya tukar kecil. Cair kalau ZEC berakhir di bawah ${usd(spot * FLOOR, 2)}. Kalau nggak, ${usd(cost, 2)} itu hangus.`,
+    `${tickets} ${tickets > 1 ? "tickets" : "ticket"}, about ${zec} ZEC. Pays if ZEC ends below ${usd(spot * FLOOR, 2)}. If it doesn’t, the ${usd(cost, 2)} is gone.`,
+    `${tickets} tiket, sekitar ${zec} ZEC. Cair kalau ZEC berakhir di bawah ${usd(spot * FLOOR, 2)}. Kalau nggak, ${usd(cost, 2)} itu hangus.`,
   );
   sky();
 }
@@ -200,7 +200,7 @@ const mark = (id: string) => links.forEach((a) => a.toggleAttribute("aria-curren
 let queued = false;
 function onScroll() {
   queued = false;
-  if (view !== "landing") return mark(view === "docs" ? "/docs" : "");
+  if (view !== "landing") return mark(view === "docs" ? "/docs" : view === "proof" ? "/proof" : "");
   const current = sections.findLast((s) => s.getBoundingClientRect().top < innerHeight * 0.55) ?? sections[0]!;
   if (place !== current.dataset.scene) {
     place = current.dataset.scene!;
@@ -236,9 +236,10 @@ for (const s of document.querySelectorAll(".seen .wrap, .storm .wrap, .onchain .
 
 startRouter(async (next, part) => {
   view = next;
-  dock.show(next === "app" ? 1 : next === "docs" ? 2 : 0);
+  dock.show(next === "app" ? 1 : next === "docs" || next === "proof" ? 2 : 0);
   app.show(next === "app");
   if (next === "docs") (await import("./docs.ts")).showDocs(part);
+  if (next === "proof") (await import("./proof.ts")).showProof();
   onScroll();
   sky();
 });

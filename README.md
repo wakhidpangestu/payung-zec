@@ -6,6 +6,18 @@ You pay a small fixed price today. If ZEC ends the week more than 20% down, each
 
 Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: it runs on BSC Testnet with pretend money and a pretend price, and no outside firm has audited it.
 
+## For judges
+
+Start with the **[proof page](https://payung-zec.vercel.app/proof)**. It needs no wallet. Your browser reads the first round from public nodes, replays two attacks and shows the contract's answers. `cd web && npm install && npm run check` does the same in a terminal.
+
+| ZEC track criterion | Where to look |
+|---|---|
+| It works | A full round on BSC Testnet: purchase, settlement, payout. [Proof page](https://payung-zec.vercel.app/proof), [transactions](docs/SECURITY.md#deployment). A payment with test ZEC is built, but none has been recorded through to a payout yet |
+| Use of ZEC | A holder pays for protection from a shielded balance. Every order has its own Zcash address, made by the contract. [How it works](docs/ARCHITECTURE.md#a-zec-payment-on-testnet) |
+| Value for BNB Chain | Zcash has no smart contracts to hold a reserve or pay by rule. BNB Chain does that part, and checks the zero-knowledge proof at payout |
+| Ease of use | [Practice mode](https://payung-zec.vercel.app/app) runs a whole round in the browser. Phone and desktop, English and Indonesian |
+| Where it can go | A [second desk](docs/ARCHITECTURE.md#the-desk-that-checks-zcash-itself) that reads Zcash blocks on BNB Chain, so no server has to be trusted. Written and tested, not deployed |
+
 ## Try it
 
 **Live app: https://payung-zec.vercel.app**
@@ -18,7 +30,7 @@ Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: i
 
 | Folder | Contents |
 |---|---|
-| `contracts/` | Solidity contracts, 80 Foundry tests, deploy script |
+| `contracts/` | Solidity contracts, 113 Foundry tests (80 for the deployed contracts), deploy script |
 | `web/` | Web app in English and Indonesian |
 | `docs/ARCHITECTURE.md` | How the parts fit together |
 | `docs/SECURITY.md` | Our review, what we fixed, what can still go wrong |
@@ -50,4 +62,4 @@ You need Node.js 22 and [Foundry](https://getfoundry.sh).
 
 ## Credits
 
-[Semaphore](https://semaphore.pse.dev) for the proofs, [OpenZeppelin Contracts](https://www.openzeppelin.com/contracts), [Pyth](https://pyth.network) for prices, [viem](https://viem.sh). BNB Chain wallet icons come from [RainbowKit](https://github.com/rainbow-me/rainbowkit) (MIT), Zcash wallet icons from each project's own repository. All names and logos belong to their owners.
+[Zelay](https://github.com/samraddhsingh20/zelay-bnb) (MIT) for the Solidity code that reads Zcash headers and transactions, in `contracts/src/zcash`. [Semaphore](https://semaphore.pse.dev) for the proofs, [OpenZeppelin Contracts](https://www.openzeppelin.com/contracts), [Pyth](https://pyth.network) for prices, [viem](https://viem.sh). BNB Chain wallet icons come from [RainbowKit](https://github.com/rainbow-me/rainbowkit) (MIT), Zcash wallet icons from each project's own repository. All names and logos belong to their owners.
