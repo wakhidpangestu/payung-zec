@@ -110,7 +110,7 @@ html:not([data-view=app]) .chip.on{width:46px;padding:0}html:not([data-view=app]
 .facts dt{font-size:clamp(17px,1.9vw,24px)}
 .facts dd{font-size:clamp(20px,2.7vw,38px);font-weight:650;letter-spacing:-.04em;text-align:right}
 .facts dd.hidden{color:#8b9098;position:relative}
-.facts.small{margin:0}.facts.small>div{padding:12px 0}.facts.small dt{font-size:15px}.facts.small dd{white-space:nowrap;font-size:17px;letter-spacing:-.01em}
+.facts.small{margin:0}.facts.small>div{padding:12px 0}.facts.small dt{font-size:15px}.facts.small dd{flex:none;white-space:nowrap;font-size:17px;letter-spacing:-.01em}
 
 .lab{display:grid;grid-template-columns:7fr 4fr;gap:clamp(24px,4vw,56px);align-items:center}
 .chart{border-radius:30px;padding:22px}.chart strong{font-size:19px;letter-spacing:-.02em}
