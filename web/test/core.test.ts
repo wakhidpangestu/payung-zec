@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AbiCoder, keccak256 } from "ethers";
+import { NoirZcashWalletAdapter } from "@rhea-finance/zcash-wallet-adapter/noir-wallet";
 import { payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
 import { choosePayment, depositAddress as serverAddress, readHeight, readPayments } from "../api/relay.ts";
 import { firstMessage, paidTo, parseTx, readRaw } from "../src/zcash-tx.ts";
-import { BackupError, claimMessage, claimScope, maybeLeft, pendingZec, pickBatch, readBackup, writeBackup, ZEC_WAIT } from "../src/ticket.ts";
+import { BackupError, claimMessage, claimScope, keepBest, maybeLeft, pendingZec, pickBatch, readBackup, writeBackup, ZEC_WAIT } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
 const abi = AbiCoder.defaultAbiCoder();
@@ -50,10 +51,15 @@ test("file cadangan: dibuka lagi, sandi salah ditolak, isi rusak ditolak", async
 test("bayar ZEC: cuma dompet dan alamat setor testnet yang boleh", async () => {
   const T2 = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
   const sent: unknown[] = [];
-  const noir = (shielded: string) => ({ zcash: {
-    getAccounts: async () => ({ shielded }),
-    connect: async () => ({ shielded }),
-    sendTransaction: async (p: unknown) => (sent.push(p), "ab".repeat(32)),
+  // Adapter yang asli dengan dompet tiruan, jadi pesan ke dompetnya ikut teruji.
+  const noir = (shielded: string, no = false) => new NoirZcashWalletAdapter({ provider: {
+    on() {},
+    async request<T>({ method, params }: { method: string; params?: readonly unknown[] }) {
+      if (method !== "zcash_sendTransaction") return { transparent: "", shielded } as T;
+      if (no) throw Object.assign(new Error("User closed the window"), { code: 4001 });
+      sent.push(params![0]);
+      return "ab".repeat(32) as T;
+    },
   } });
   for (const real of ["u1abc", "zs1abc", "t1abc", "tm1abc", ""]) {
     assert.equal(isTestAddress(real), false);
@@ -64,6 +70,7 @@ test("bayar ZEC: cuma dompet dan alamat setor testnet yang boleh", async () => {
   assert.equal(sent.length, 0);
   assert.equal(await sendTest(noir("utest1abc"), T2, "0.003"), "ab".repeat(32));
   assert.deepEqual(sent, [{ to: T2, amount: "0.003", fundingSource: "shielded" }]);
+  await assert.rejects(sendTest(noir("utest1abc", true), T2, "0.003"), (e: Error) => e.name === "UserRejectedError");
 });
 
 test("alamat setor: hash skrip asli menghasilkan alamat t2 yang benar, di web dan di server", async () => {
@@ -171,4 +178,13 @@ test("ZEC yang sudah dikirim diingat satu jam, lalu boleh bayar lagi", () => {
   assert.equal(pendingZec({ zec: "ab", sentAt: 1000 }, 1000 + ZEC_WAIT), "");
   assert.equal(pendingZec({ zec: "ab" }, 1000), "");
   assert.equal(pendingZec(undefined, 1000), "");
+});
+
+test("catatan ZEC yang sudah dikirim tidak pernah tergusur tiket lain", () => {
+  const open = Array.from({ length: 5 }, (_, i) => ({ batch: i + 1, left: ["k"] }));
+  const paid = { batch: 0, left: ["k"], zec: "ab" };
+  const unpaid = { batch: 0, left: ["k"] };
+  const done = { batch: 9, left: [] };
+  assert.deepEqual(keepBest([done, unpaid, ...open, paid], 6), [...open, paid]);
+  assert.deepEqual(keepBest([done, unpaid, paid], 2), [unpaid, paid]);
 });
