@@ -15,7 +15,11 @@ const TARGETS = {
   ZecDesk: "src/ZecDesk.sol",
   PayungPool: "src/PayungPool.sol",
   TestnetPriceSource: "src/TestnetPriceSource.sol",
+  ZcashHeaderChain: "src/zcash/ZcashHeaderChain.sol",
+  ZecProofDesk: "src/ZecProofDesk.sol",
 };
+// Pembaca Zcash butuh pengaturan sendiri, sama dengan foundry.toml.
+const ZCASH = { optimizer: { enabled: true, runs: 20000 }, viaIR: true };
 const remappings = ["@openzeppelin", "@semaphore-protocol", "@zk-kit", "@pythnetwork", "poseidon-solidity"].map(
   (p) => `${p}/=node_modules/${p}/`,
 );
@@ -42,6 +46,7 @@ for (const [name, file] of Object.entries(TARGETS)) {
     settings: {
       remappings,
       optimizer: { enabled: true, runs: 200 },
+      ...(sources["src/zcash/ZcashTx.sol"] || sources["src/zcash/Equihash.sol"] ? ZCASH : {}),
       evmVersion: "shanghai",
       libraries: sources[POSEIDON_FILE] ? { [POSEIDON_FILE]: { PoseidonT3: POSEIDON } } : {},
       outputSelection: { "*": { "*": ["abi", "evm.bytecode.object", "evm.deployedBytecode.object"] } },

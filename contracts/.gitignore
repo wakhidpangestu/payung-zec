@@ -3,3 +3,4 @@ out/
 cache/
 lib/
 .env
+deploy/contracts.json
