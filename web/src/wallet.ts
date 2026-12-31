@@ -17,11 +17,13 @@ export interface Account {
 }
 export interface ZcashAccount {
   address: string;
+  transparent?: string;
   shielded: boolean;
   test: boolean; // NoirWallet sedang di Testnet Mode
   balance?: string; // kosong berarti belum tahu, bukan nol
   state: "ok" | "waiting" | "locked" | "silent";
 }
+export type NoirPresence = "checking" | "detected" | "missing";
 
 export const CHAIN_ID = 97;
 const CHAIN = {
@@ -37,6 +39,8 @@ const NOIR = "payung-noir"; // pernah disambungkan, jadi boleh ditanya diam-diam
 export let found: readonly Found[] = [];
 export let account: Account | null = null;
 export let zcash: ZcashAccount | null = null;
+export let noirPresence: NoirPresence = "checking";
+export let noirVersion: string | null = null;
 
 const watchers = new Set<() => void>();
 export const onWallet = (fn: () => void) => void watchers.add(fn);
@@ -80,6 +84,7 @@ export function lookForWallets() {
   dispatchEvent(new Event("eip6963:requestProvider"));
   const old = (window as { ethereum?: EIP1193Provider }).ethereum;
   if (!found.length && old) add({ id: "injected", name: "Browser wallet", provider: old });
+  syncInjectedNoir();
 }
 addEventListener("eip6963:announceProvider", (e) => {
   const x = (e as CustomEvent<{ info: { rdns: string; name: string; icon: string }; provider: EIP1193Provider }>).detail;
@@ -142,7 +147,7 @@ export { WalletError };
 
 /** Kata dompet yang sebenarnya, digali dari bungkus-bungkusnya. */
 export function detail(e: unknown): { code?: number; text: string } {
-  type Raw = { code?: number; message?: string; data?: Raw; cause?: Raw; originalError?: Raw };
+  type Raw = { code?: number | string; message?: string; data?: Raw; cause?: Raw; originalError?: Raw };
   let at = e as Raw | undefined;
   let code: number | undefined;
   let text = "";
@@ -155,7 +160,8 @@ export function detail(e: unknown): { code?: number; text: string } {
 }
 export const isNo = (e: unknown) => {
   const { code, text } = detail(e);
-  return code === 4001 || /reject|denied|declin|cancel/i.test(text);
+  const rawCode = (e as { code?: unknown } | null)?.code;
+  return code === 4001 || rawCode === "USER_REJECTED" || /reject|denied|declin|cancel/i.test(text);
 };
 
 export async function connect(w: Found, waiting: () => void, signal: AbortSignal) {
@@ -231,10 +237,33 @@ export async function useTestnet() {
 // ---------------------------------------------------------------- Zcash
 
 type Noir = import("@rhea-finance/zcash-wallet-adapter/noir-wallet").NoirZcashWalletAdapter;
+type InjectedNoir = { isNoirWallet?: boolean; version?: string; zcash?: unknown };
 type Shown = { shielded: string; transparent: string };
 let noirTurn = 0; // naik tiap sambung atau putus, supaya jawaban lama tidak menimpa yang baru
 let asking = false; // jendela izin NoirWallet sedang terbuka
 let misses = 0;
+
+function readInjectedNoir(): InjectedNoir | null {
+  if (typeof window === "undefined") return null;
+  const w = (window as { noirwallet?: InjectedNoir }).noirwallet;
+  return w?.isNoirWallet && w.zcash ? w : null;
+}
+
+function setNoirPresence(next: NoirPresence, version: string | null) {
+  if (noirPresence === next && noirVersion === version) return;
+  noirPresence = next;
+  noirVersion = version;
+  changed();
+}
+
+function syncInjectedNoir(): boolean {
+  const injected = readInjectedNoir();
+  if (injected) {
+    setNoirPresence("detected", typeof injected.version === "string" && injected.version ? injected.version : noirVersion);
+    return true;
+  }
+  return false;
+}
 
 let adapter: Promise<Noir> | null = null;
 /** Adapter NoirWallet, atau null kalau dompetnya tidak terpasang di browser ini. */
@@ -248,8 +277,36 @@ async function getNoir(): Promise<Noir | null> {
     throw e;
   });
   const noir = await adapter;
-  return (await noir.detect()) ? noir : null;
+  const detected = await noir.detect();
+  setNoirPresence(detected ? "detected" : "missing", detected ? (noir.extensionVersion ?? readInjectedNoir()?.version ?? null) : null);
+  return detected ? noir : null;
 }
+
+let detecting: Promise<boolean> | null = null;
+/** Proactively probe for the NoirWallet extension in the browser (without opening a popup). */
+export async function detectNoir(force = false): Promise<boolean> {
+  if (syncInjectedNoir()) {
+    void getNoir().catch(() => undefined);
+    return true;
+  }
+  if (!force && noirPresence === "missing") return false;
+  if (detecting) return detecting;
+  if (force || noirPresence === "checking") setNoirPresence("checking", null);
+  detecting = getNoir()
+    .then((noir) => {
+      if (!noir) setNoirPresence("missing", null);
+      return Boolean(noir);
+    })
+    .catch(() => {
+      setNoirPresence("missing", null);
+      return false;
+    })
+    .finally(() => {
+      detecting = null;
+    });
+  return detecting;
+}
+
 const within = <T>(p: Promise<T>, ms = 8000) =>
   Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("no answer")), ms))]);
 
@@ -262,7 +319,14 @@ function showZcash(got: Shown) {
   const address = got.shielded || got.transparent;
   if (!address) throw new WalletError("no-account");
   const same = zcash?.address === address;
-  setZcash({ address, shielded: Boolean(got.shielded), test: isTestAddress(got.shielded), balance: same ? zcash!.balance : undefined, state: same ? zcash!.state : "waiting" });
+  setZcash({
+    address,
+    transparent: got.transparent || undefined,
+    shielded: Boolean(got.shielded),
+    test: isTestAddress(got.shielded),
+    balance: same ? zcash!.balance : undefined,
+    state: same ? zcash!.state : "waiting",
+  });
 }
 
 function forgetZcash() {
@@ -295,7 +359,11 @@ let reading: Promise<void> | null = null;
 /** Baca ulang akun dan saldo NoirWallet tanpa memunculkan jendela apa pun. */
 export const refreshZcash = () => (reading ??= readZcash().finally(() => (reading = null)));
 async function readZcash() {
-  if (asking || (!stored(NOIR) && !zcash)) return;
+  if (asking) return;
+  if (!stored(NOIR) && !zcash) {
+    if (!syncInjectedNoir() && noirPresence === "checking") setNoirPresence("missing", null);
+    return;
+  }
   const turn = noirTurn;
   const noir = await getNoir();
   if (!noir || asking) return;
@@ -314,8 +382,9 @@ async function readZcash() {
   const balance = await within(noir.getBalance(), 20_000).catch((e) => (/lock/i.test(detail(e).text) ? "locked" as const : null));
   if (turn !== noirTurn || !zcash) return;
   if (balance === "locked") return setZcash({ ...zcash, balance: undefined, state: "locked" });
-  // Belum sinkron berarti belum tahu, bukan nol.
-  const known = balance?.accounts?.[0]?.synced ? balance.shielded : undefined;
+  // Belum sinkron berarti belum tahu, bukan nol. Handles both populated and empty `accounts` arrays.
+  const synced = balance ? (balance.accounts?.length ? balance.accounts[0]?.synced !== false : true) : false;
+  const known = synced ? (balance?.spendable ?? balance?.available ?? balance?.shielded) : undefined;
   setZcash({ ...zcash, balance: known, state: known === undefined ? "waiting" : "ok" });
 }
 
@@ -355,6 +424,13 @@ export async function disconnectZcash() {
 
 // ---------------------------------------------------------------- selalu terbaru
 
+if (typeof addEventListener === "function") {
+  addEventListener("noirwallet#initialized", () => {
+    syncInjectedNoir();
+    void refreshZcash();
+  });
+}
+
 const refresh = () => {
   if (document.hidden) return;
   if (account || stored()) void recheck();
@@ -364,6 +440,9 @@ setInterval(refresh, 10_000);
 addEventListener("focus", refresh);
 document.addEventListener("visibilitychange", refresh);
 // NoirWallet memasang dirinya sesaat setelah halaman terbuka.
-setTimeout(refresh, 800);
+setTimeout(() => {
+  if (!syncInjectedNoir() && noirPresence === "checking") setNoirPresence("missing", null);
+  refresh();
+}, 800);
 
 lookForWallets();

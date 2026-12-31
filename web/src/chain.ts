@@ -4,7 +4,7 @@ import {
   type EIP1193Provider, type TransactionReceipt,
 } from "viem";
 import { bscTestnet } from "viem/chains";
-import { deployment, type Address } from "./deployment.ts";
+import { deployment, proofDeployment, type Address } from "./deployment.ts";
 
 const ABI = parseAbi([
   "struct Order { uint256[] commitments; uint256 maxPremium; uint64 expiresAt; address refundKey; }",
@@ -12,6 +12,7 @@ const ABI = parseAbi([
   "struct SemaphoreProof { uint256 merkleTreeDepth; uint256 merkleTreeRoot; uint256 nullifier; uint256 message; uint256 scope; uint256[8] points; }",
   "event TicketsSold(uint256 indexed id, uint256 count)",
   "function buy(Order order) returns (uint256 id)",
+  "function orderSalt(Order order) view returns (bytes32)",
   "function depositHash(Order order) view returns (bytes20)",
   "function zecPrice(uint256 tickets) view returns (uint64)",
   "function finish(uint256 id, uint256 endPrice)",
@@ -40,7 +41,7 @@ export const START_PRICE = 72_830_000_000n; // sama dengan TestnetDesk.START_PRI
 export const TERM = 120; // detik, versi testnet dari 7 hari
 
 const d = deployment!;
-const urls = d.rpc ? [d.rpc] : ["https://bsc-testnet-rpc.publicnode.com", "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org"];
+const urls = d.rpc ? [d.rpc] : ["https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org", "https://bsc-testnet-rpc.publicnode.com"];
 const client = createPublicClient({
   chain: bscTestnet,
   batch: { multicall: true },
@@ -194,13 +195,17 @@ const zecOrder = (commitments: string[]) => ({
   expiresAt: 4_102_444_800n,
   refundKey: "0x000000000000000000000000000000000000dEaD" as Address,
 });
-/** Alamat setor dan harga pesanan ini, dihitung oleh kontraknya. */
-export async function zecDeposit(commitments: string[]): Promise<{ hash: string; zats: bigint }> {
-  const [hash, zats] = await Promise.all([
-    client.readContract({ ...desk, functionName: "depositHash", args: [zecOrder(commitments)] }),
+/** Alamat setor, salt pesanan, dan harga pesanan ini, dihitung langsung oleh kontrak di BSC Testnet. */
+export async function zecDeposit(commitments: string[]): Promise<{ hash: string; zats: bigint; salt: string; proofHash?: string }> {
+  const order = zecOrder(commitments);
+  const spvDesk = proofDeployment?.contracts.ZecProofDesk.address;
+  const [hash, zats, salt, proofHash] = await Promise.all([
+    client.readContract({ ...desk, functionName: "depositHash", args: [order] }),
     client.readContract({ ...desk, functionName: "zecPrice", args: [BigInt(commitments.length)] }),
+    client.readContract({ ...pool, functionName: "orderSalt", args: [order] }),
+    spvDesk ? client.readContract({ address: spvDesk, abi: ABI, functionName: "depositHash", args: [order] }).catch(() => undefined) : Promise.resolve(undefined),
   ]);
-  return { hash, zats };
+  return { hash, zats, salt, proofHash };
 }
 
 /** `ratio` adalah harga akhir dibagi harga awal. Di testnet siapa pun boleh memilihnya. */

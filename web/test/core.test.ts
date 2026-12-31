@@ -4,7 +4,9 @@ import { AbiCoder, keccak256 } from "ethers";
 import { NoirZcashWalletAdapter } from "@rhea-finance/zcash-wallet-adapter/noir-wallet";
 import { closes, dateOf, payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { dayOf, prices, rounds, summary, worst } from "../scripts/provider.ts";
-import { depositAddress, isTestAddress, sendTest, zatsToZec } from "../src/zec.ts";
+import { depositAddress, isTestAddress, sendTest, zatsToZec, zcashPaymentUri } from "../src/zec.ts";
+import { encodeQr, qrSvg } from "../src/qr.ts";
+import { reverseHash32 } from "../src/spv.ts";
 import {
   buildZcash, choosePayment, depositAddress as serverAddress, payToKey, pickCoins, publicKey, readHeight, readPayments, tooManyDemos, zcashFee, type Coin,
 } from "../api/relay.ts";
@@ -238,4 +240,73 @@ test("uang percobaan: biaya, kembalian, dan batasnya", () => {
   assert.equal(tooManyDemos(Array(15).fill(1000), 1000), true);
   assert.equal(tooManyDemos(Array(15).fill(900), 1000), false);
   assert.equal(tooManyDemos(Array(80).fill(900), 1000), true);
+});
+
+test("ZIP-321 payment URI dan QR SVG untuk dompet Zcash testnet", () => {
+  const T2 = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
+  const uri = zcashPaymentUri(T2, "0.00300701", { label: "Payung ZEC", message: "Order 0x12345678" });
+  assert.equal(uri, `zcash:${T2}?amount=0.00300701&label=Payung%20ZEC&message=Order%200x12345678`);
+  const qr = encodeQr(uri);
+  assert.equal(qr.size, 17 + 4 * qr.version);
+  assert.equal(qr.modules.length, qr.size);
+  // Check top-left, top-right, bottom-left finder centers and dark module
+  for (const [r, c] of [[3, 3], [3, qr.size - 4], [qr.size - 4, 3]] as const) {
+    assert.equal(qr.modules[r]![c], true);
+  }
+  assert.equal(qr.modules[qr.size - 8]![8], true);
+  // Timing pattern alternates dark/light
+  assert.equal(qr.modules[6]![8], true);
+  assert.equal(qr.modules[6]![9], false);
+  const svg = qrSvg(uri, "Payung QR");
+  assert.ok(svg.startsWith("<svg ") && svg.includes(`viewBox="0 0 ${qr.size + 8} ${qr.size + 8}"`) && svg.includes('aria-label="Payung QR"'));
+  assert.throws(() => encodeQr("a".repeat(300)));
+});
+
+test("NoirWallet injected window detection, balance, and shielded send flow", async () => {
+  const T2 = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
+  const calls: string[] = [];
+  const zcashProvider = {
+    on() {},
+    removeListener() {},
+    async request<T>({ method, params }: { method: string; params?: readonly unknown[] }) {
+      calls.push(method);
+      if (method === "zcash_requestAccounts" || method === "zcash_getAccounts") {
+        return { transparent: "tmTestAddr123", shielded: "utest1shieldedtestaddress0001" } as T;
+      }
+      if (method === "zcash_getBalance") {
+        return { transparent: "0", shielded: "0.25", total: "0.25", spendable: "0.25", available: "0.25", accounts: [] } as T;
+      }
+      if (method === "zcash_sendTransaction") {
+        const req = params?.[0] as { to: string; amount: string; fundingSource: string };
+        assert.equal(req.to, T2);
+        assert.equal(req.amount, "0.00300701");
+        assert.equal(req.fundingSource, "shielded");
+        return "cd".repeat(32) as T;
+      }
+      throw new Error(`Unexpected method ${method}`);
+    },
+  };
+  const fakeWindow = {
+    noirwallet: { isNoirWallet: true, version: "2.3.0", zcash: zcashProvider },
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as Window;
+
+  const adapter = new NoirZcashWalletAdapter({ network: "testnet", window: fakeWindow, detectionTimeout: 100 });
+  assert.equal(await adapter.detect(), true);
+  assert.equal(adapter.extensionVersion, "2.3.0");
+  const acc = await adapter.connect();
+  assert.equal(acc.shielded, "utest1shieldedtestaddress0001");
+  const bal = await adapter.getBalance();
+  assert.equal(bal.shielded, "0.25");
+  const txid = await sendTest(adapter, T2, "0.00300701");
+  assert.equal(txid, "cd".repeat(32));
+  assert.ok(calls.includes("zcash_sendTransaction"));
+});
+
+test("reverseHash32 flips Zcash internal block hash to explorer byte order", () => {
+  const internal = "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20" as const;
+  const explorer = reverseHash32(internal);
+  assert.equal(explorer, "201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201");
+  assert.equal(`0x${reverseHash32(`0x${explorer}`)}`, internal);
 });

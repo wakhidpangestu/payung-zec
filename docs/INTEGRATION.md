@@ -59,7 +59,7 @@ function zecPrice(uint256 tickets) view returns (uint64);  // in zatoshi
 
 Use exactly the three fixed values above. The server rebuilds the order from the commitments alone, so any other value gives an address it does not watch.
 
-`depositAddress` in [`web/src/zec.ts`](../web/src/zec.ts) turns the hash into a testnet `t2…` address. Read the hash from the contract, not from our server, so the server can't swap the address.
+`depositAddress` in [`web/src/zec.ts`](../web/src/zec.ts) turns the hash into a testnet `t2…` address, and `zcashPaymentUri` builds a ZIP-321 URI (`zcash:<t2addr>?amount=<zec>&label=...&message=...`) that [`web/src/qr.ts`](../web/src/qr.ts) renders as a scannable SVG QR code for wallets without a browser extension. Read the hash from the contract, not from our server, so the server can't swap the address.
 
 ## 3. Pay
 

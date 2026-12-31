@@ -130,7 +130,8 @@ Vite and TypeScript, no framework. The first load is small because the heavy par
 | `app.ts`, `drivers.ts` | The ticket flow, for testnet or for practice | At start |
 | `wallet.ts`, `wallet-dialog.ts` | BNB Chain wallet discovery (EIP-6963), NoirWallet through the [Zcash Wallet Adapter](https://github.com/NoirWallet/zcash-wallet-adapter), network switch, wallet links | At start, the adapter on first use |
 | `chain.ts` | All contract calls (viem) | When the app or live numbers open |
-| `zec.ts` | Zcash deposit address and the NoirWallet payment | At start |
+| `zec.ts`, `qr.ts` | Zcash deposit address, ZIP-321 payment URI, zero-dependency SVG QR code, and NoirWallet payment | At start |
+| `spv.ts` | Live BSC Testnet reader and `ZecProofDesk.checkPayment()` / `checkProofOfWork()` EVM verifier | When `/app` or `/proof` opens |
 | `relay.ts` | Talks to the server | At start |
 | `api/relay.ts` | The server: ZEC payments, payouts and finishing a test batch | Runs on Vercel |
 | `evidence.ts`, `zcash-tx.ts` | Checks of the recorded rounds against public nodes. Also run by `npm run check` | When the proof page opens |

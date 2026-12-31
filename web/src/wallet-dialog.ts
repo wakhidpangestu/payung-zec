@@ -3,6 +3,7 @@ import { deployment, SCAN, short } from "./deployment.ts";
 import { $, el, keepFocus, num, render, say, segmented } from "./ui.ts";
 import * as wallets from "./wallet.ts";
 import { WalletError, type Found } from "./wallet.ts";
+import { NOIR_INSTALL_URL } from "./zec.ts";
 
 /** id, nama, logo, unduhan, dan alamat pembuka di aplikasi HP. */
 const KNOWN: { id: string; name: string; logo: string; get: string; phone?: (host: string, url: string) => string }[] = [
@@ -26,7 +27,6 @@ const ZCASH: { name: string; logo: string; get: string; how: [string, string] }[
   { name: "Zingo", logo: "zingo", get: "https://zingolabs.org", how: ["Phone and desktop wallet", "Dompet HP dan komputer"] },
   { name: "Zkool", logo: "zkool", get: "https://github.com/hhanh00/zkool2", how: ["Phone and desktop wallet", "Dompet HP dan komputer"] },
 ];
-const NOIR = "https://chromewebstore.google.com/detail/noir-wallet/mfoghjbpfanobmnoemoepenjjcmfpmdn";
 /** Di bawah ini akun dianggap kekurangan gas. Satu pembelian makan sekitar 0,0001 tBNB. */
 export const LOW_GAS = 0.0005;
 export const FAUCET = "https://www.bnbchain.org/en/testnet-faucet";
@@ -47,7 +47,7 @@ export function explain(e: unknown, name: string): string {
   const said = e instanceof WalletError && e.message !== e.problem ? ` (${e.message})` : "";
   switch (problem) {
     case "rejected": return say("You declined it in the wallet. Nothing was sent.", "Lu tolak di dompet. Nggak ada yang terkirim.");
-    case "no-account": return say(`${name} has no BNB Chain account for this page. Add or pick one there, then try again.`, `${name} belum punya akun BNB Chain buat halaman ini. Tambah atau pilih dulu di sana, lalu coba lagi.`);
+    case "no-account": return say(`${name} has no account for this page. Add or pick one there, then try again.`, `${name} belum punya akun buat halaman ini. Tambah atau pilih dulu di sana, lalu coba lagi.`);
     case "chain": return say(`${name} did not switch to BNB Smart Chain Testnet. Switch it there, then try again.`, `${name} belum pindah ke BNB Smart Chain Testnet. Pindahkan dari dompetnya, lalu coba lagi.`);
     case "missing": return say("NoirWallet is not in this browser yet.", "NoirWallet belum ada di browser ini.");
     case "mainnet": return say("NoirWallet is on Mainnet, so nothing was sent. In NoirWallet open Settings, Developer Settings, turn on Testnet Mode, then unlock it again.", "NoirWallet lagi di Mainnet, jadi nggak ada yang dikirim. Di NoirWallet buka Settings, Developer Settings, nyalakan Testnet Mode, lalu buka kuncinya lagi.");
@@ -61,6 +61,7 @@ export function openWallet(then?: () => void, startTab = 0) {
   tab = startTab;
   view = { at: "list" };
   wallets.lookForWallets();
+  void wallets.detectNoir();
   tabs?.show(tab);
   draw();
   if (!dialog.open) dialog.showModal();
@@ -188,7 +189,7 @@ function connected(): HTMLElement[] {
         draw();
       }
     })]),
-    ...(known !== null && known < LOW_GAS ? [el("p", {}, say("This account needs a little test BNB to pay for gas. It is free.", "Akun ini butuh sedikit tBNB buat bayar gas. Gratis."),), link(say("Open the faucet", "Buka keran tBNB"), FAUCET)] : []),
+    ...(known !== null && known < LOW_GAS ? [el("p", {}, say("This account needs a little test BNB to pay for gas. It is free.", "Akun ini butuh sedikit tBNB buat bayar gas. Gratis.")), link(say("Open the faucet", "Buka keran tBNB"), FAUCET)] : []),
     el("div", { className: "actions" }, copy, link("BscScan", `${SCAN}/address/${a.address}`, false), danger(say("Disconnect", "Putuskan"), () => wallets.disconnect())),
   ];
 }
@@ -207,20 +208,28 @@ function zcashList(): HTMLElement[] {
   const z = wallets.zcash;
   if (z)
     return [
-      el("div", { className: "who" }, pic(logo("noir.webp"), "big"), el("div", {}, el("b", {}, short(z.address)), el("small", {}, "NoirWallet"))),
+      el("div", { className: "who" }, pic(logo("noir.webp"), "big"), el("div", {}, el("b", {}, short(z.address)), el("small", {}, wallets.noirVersion ? `NoirWallet v${wallets.noirVersion}` : "NoirWallet"))),
       el("dl", { className: "facts small" },
+        el("div", {}, el("dt", {}, say("Network", "Jaringan")), el("dd", { className: z.test ? "good" : "bad" }, z.test ? "Zcash Testnet" : "Zcash Mainnet")),
         el("div", {}, el("dt", {}, say("Address type", "Jenis alamat")), el("dd", {}, z.shielded ? say("Shielded", "Privat") : say("Transparent", "Transparan"))),
         el("div", {}, el("dt", {}, say("Shielded balance", "Saldo privat")), el("dd", {}, z.balance ? `${z.balance} ${z.test ? "TAZ" : "ZEC"}` : z.state === "locked" ? say("Locked", "Terkunci") : z.state === "silent" ? say("No answer", "Nggak menjawab") : say("Not synced yet", "Belum sinkron")))),
       ...zcashNote(z),
       el("p", {}, z.test
-        ? say("Only shown to you, on this page. You can try the ZEC payment with test ZEC when you buy a ticket.", "Cuma kelihatan sama lu, di halaman ini. Pas beli tiket, lu bisa coba bayar pakai ZEC mainan.")
+        ? say("Only shown to you, on this page. You can pay directly from your shielded TAZ balance when you buy a ticket.", "Cuma kelihatan sama lu, di halaman ini. Pas beli tiket, lu bisa langsung bayar dari saldo TAZ privat.")
         : say("Only shown to you, on this page. This wallet is on Mainnet. To try the payment without real money, turn on Testnet Mode in its Developer Settings.", "Cuma kelihatan sama lu, di halaman ini. Dompet ini lagi di Mainnet. Buat nyoba bayar tanpa uang asli, nyalakan Testnet Mode di Developer Settings-nya.")),
       el("div", { className: "actions" }, danger(say("Disconnect", "Putuskan"), () => void wallets.disconnectZcash())),
     ];
+  const detected = wallets.noirPresence === "detected";
+  const checking = wallets.noirPresence === "checking";
+  const statusNote = detected
+    ? say(wallets.noirVersion ? `Detected in this browser (v${wallets.noirVersion})` : "Detected in this browser · Ready", wallets.noirVersion ? `Terdeteksi di browser ini (v${wallets.noirVersion})` : "Terdeteksi di browser ini · Siap")
+    : checking
+      ? say("Checking browser extension…", "Memeriksa ekstensi browser…")
+      : say("Not installed · Click to install", "Belum terpasang · Klik untuk pasang");
   return [
-    el("p", {}, say("NoirWallet can pay with test ZEC now. Real ZEC opens with the mainnet version.", "NoirWallet sudah bisa bayar pakai ZEC mainan. ZEC asli dibuka di versi jaringan utama.")),
-    el("div", { className: "tiles mine" }, tile("NoirWallet", logo("noir.webp"), say("Shielded ZEC in the browser", "ZEC privat dari browser"), pickNoir, true)),
-    el("h4", {}, say("Pay by sending to a one-time address, later", "Nanti: bayar dengan kirim ke alamat sekali pakai")),
+    el("p", {}, say("NoirWallet pays directly from a shielded ZEC balance in the browser. Any other Zcash testnet wallet can scan the QR or pay the order address.", "NoirWallet bayar langsung dari saldo ZEC privat di browser. Dompet Zcash testnet lain bisa pindai QR atau kirim ke alamat pesanan.")),
+    el("div", { className: "tiles mine" }, tile("NoirWallet", logo("noir.webp"), statusNote, pickNoir, detected)),
+    el("h4", {}, say("Other Zcash testnet wallets (scan QR or copy address)", "Dompet Zcash testnet lain (pindai QR atau salin alamat)")),
     el("div", { className: "tiles mine" }, ...ZCASH.map((z) => {
       const t = el("a", { className: "tile", href: z.get, target: "_blank", rel: "noopener noreferrer" }, pic(logo(`${z.logo}.webp`)), el("span", {}, el("b", {}, z.name), el("small", {}, say(...z.how))));
       return t;
@@ -234,7 +243,7 @@ function getIt(name: string): HTMLElement[] {
     el("div", { className: "stage" }, pic(logo(k ? `${k.logo}.svg` : "noir.webp"), "huge")),
     el("h3", {}, say(`${name} is not in this browser.`, `${name} belum ada di browser ini.`)),
     el("p", {}, say("Install it from its own site, then come back and reload this page.", "Pasang dari situs resminya, lalu balik ke sini dan muat ulang halaman.")),
-    el("div", { className: "actions" }, link(say(`Get ${name}`, `Pasang ${name}`), k?.get ?? NOIR), back()),
+    el("div", { className: "actions" }, link(say(`Get ${name}`, `Pasang ${name}`), k?.get ?? NOIR_INSTALL_URL), back()),
   ];
 }
 
@@ -277,15 +286,18 @@ export function startWalletUi() {
     after = null;
   });
   const chips = [...document.querySelectorAll<HTMLButtonElement>("[data-wallet]")];
-  chips.forEach((b) => b.addEventListener("click", () => openWallet()));
+  chips.forEach((b) => b.addEventListener("click", () => openWallet(undefined, !wallets.account && wallets.zcash ? 1 : 0)));
   const chip = () => chips.forEach((b) => {
     const a = wallets.account;
-    b.classList.toggle("on", Boolean(a));
-    b.classList.toggle("wrong", Boolean(a) && !ready());
-    b.title = a ? short(a.address) : "";
+    const z = wallets.zcash;
+    b.classList.toggle("on", Boolean(a || z));
+    b.classList.toggle("wrong", Boolean(a) ? !ready() : Boolean(z && !z.test));
+    b.title = a ? short(a.address) : z ? short(z.address) : "";
     b.replaceChildren(...(a
       ? [pic(iconOf(a.from), "tiny"), el("span", {}, ready() ? short(a.address) : say("Wrong network", "Jaringan salah"))]
-      : [el("span", {}, say("Connect", "Sambungkan"), el("i", {}, say(" wallet", " dompet")))]));
+      : z
+        ? [pic(logo("noir.webp"), "tiny"), el("span", {}, z.test ? short(z.address) : say("Noir Mainnet", "Noir Mainnet"))]
+        : [el("span", {}, say("Connect", "Sambungkan"), el("i", {}, say(" wallet", " dompet")))]));
   });
   render(chip);
   render(() => dialog.open && draw());

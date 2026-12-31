@@ -1,15 +1,17 @@
 // Halaman aplikasi: satu tiket dari beli sampai cair, di BSC Testnet atau sebagai latihan.
 import type { Board, Batch } from "./chain.ts";
-import { deployment, SCAN, short } from "./deployment.ts";
+import { deployment, proofDeployment, proofSourceLink, SCAN, short } from "./deployment.ts";
 import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
 import { COVER, payout, premium, presets, spot, today } from "./price.ts";
+import { qrSvg } from "./qr.ts";
+import type { SpvLiveVerification, SpvSummary } from "./spv.ts";
 import { BackupError, keepBest, pendingZec, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
 import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./ui.ts";
-import { account, detail, isNo, onWallet, payTestZec, zcash } from "./wallet.ts";
+import { account, connectZcash, detectNoir, detail, isNo, noirPresence, noirVersion, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
 import { explain, FAUCET, LOW_GAS, openWallet, ready } from "./wallet-dialog.ts";
 import { ask, checkRelay, relay, RelayError, type TicketState } from "./relay.ts";
-import { depositAddress, TAZ_FAUCETS, zatsToZec, zcashTx } from "./zec.ts";
+import { depositAddress, NOIR_INSTALL_URL, TAZ_FAUCETS, zatsToZec, zcashPaymentUri, zcashTx } from "./zec.ts";
 
 type Step = "choose" | "save" | "check" | "pay" | "wait" | "collect" | "done";
 const PACKS = [1, 5, 10];
@@ -65,7 +67,7 @@ export function startApp() {
   let sentTo = new Set<string>();
   let news = ""; // kabar baik di bawah tombol
   let withZec = false; // bayar lewat langkah ZEC
-  let deposit: { address: string; zec: string } | "asking" | "none" | null = null; // alamat setor pesanan ini
+  let deposit: { address: string; zec: string; salt: string; proofAddress?: string } | "asking" | "none" | null = null; // alamat setor pesanan ini
   let ownWallet = false; // kirim klaim dari dompet sendiri, bukan lewat server
   let zecTx = "";
   let reopened = false; // pesanan ZEC lama yang dibuka lagi, mungkin sudah dibayar
@@ -280,19 +282,29 @@ export function startApp() {
 
   /** Minta alamat setor pesanan ini langsung ke kontrak, bukan ke server. */
   async function askDeposit() {
-    if (deposit && typeof deposit === "object") return void watchZec();
+    if (deposit && typeof deposit === "object") {
+      if (relay().zec) void watchZec();
+      return;
+    }
     if (deposit) return;
     deposit = "asking";
     const asked = mine;
     const got = await import("./chain.ts").then((c) => c.zecDeposit(asked)).then(
-      (d) => ({ address: depositAddress(d.hash), zec: zatsToZec(d.zats) }), (e) => (console.warn(e), "none" as const));
+      (d) => ({
+        address: depositAddress(d.hash),
+        zec: zatsToZec(d.zats),
+        salt: d.salt,
+        proofAddress: d.proofHash ? depositAddress(d.proofHash) : undefined,
+      }),
+      (e) => (console.warn(e), "none" as const),
+    );
     if (mine !== asked) return;
     deposit = got;
     if (step === "pay" && !busy) keepFocus(root, draw);
     if (got === "none") return;
     // Dicatat sebelum dibayar, supaya kodenya masih ada kalau halamannya tertutup setelah ZEC dikirim.
     if (step === "pay" && withZec && !ticket) remember({ batch: 0, left: keys });
-    void watchZec();
+    if (relay().zec) void watchZec();
   }
   /** Payung yang membayar, buat orang yang tidak punya dompet Zcash. Sesudah ini jalurnya sama dengan pembayaran sendiri. */
   async function payDemo() {
@@ -313,6 +325,16 @@ export function startApp() {
   }
   let lowTaz = false; // terakhir kali ditolak karena TAZ kurang
   let helpOpen = false;
+  async function linkNoir() {
+    told(say("Approve the connection in NoirWallet.", "Setujui sambungan di NoirWallet."));
+    try {
+      await connectZcash();
+      busy = problem = "";
+      draw();
+    } catch (e) {
+      fail(e, explain(e, "NoirWallet"));
+    }
+  }
   async function payZec() {
     if (!deposit || typeof deposit !== "object") return;
     lowTaz = false;
@@ -595,12 +617,6 @@ export function startApp() {
         return [head!, seg, ...rest, ...(!ready() && relay().zec && PACKS[pack] === 1
           ? [p(say("No wallet? Switch to test ZEC above and Payung can pay for this ticket.", "Nggak punya dompet? Pindah ke ZEC mainan di atas, nanti tiket ini bisa dibayarin Payung."), "note")] : [])];
       }
-      if (!relay().zec)
-        return [
-          title(say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")), seg,
-          p(say("Payung’s server is needed for this and does not answer right now. Test dollars still work.", "Langkah ini butuh server Payung, dan sekarang servernya nggak menjawab. Dolar mainan tetap bisa.")),
-          actions(button(say("Check again", "Cek lagi"), () => void checkRelay().then(() => step === "pay" && draw()))),
-        ];
       void askDeposit();
       const to_ = deposit && typeof deposit === "object" ? deposit : null;
       const copyButton = (text: string, value: string) => {
@@ -609,35 +625,107 @@ export function startApp() {
         }, false);
         return b;
       };
-      // Yang belum menyambungkan dompet Zcash ditawari jalan yang tidak butuh dompet. Payung cuma membayar satu tiket.
-      const noir = (main: boolean) => button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec, main);
+      const noirInstalled = noirPresence === "detected" || Boolean(zcash);
+      const noirChecking = noirPresence === "checking" && !zcash;
+      const noirMainnet = Boolean(zcash && !zcash.test);
+      const relayOn = relay().zec;
       const free = PACKS[pack] === 1;
-      const payButtons = zcash || !free ? [noir(true)] : [button(say("No wallet? Payung pays", "Dibayarin Payung aja"), payDemo), noir(false)];
+      const uri = to_ ? zcashPaymentUri(to_.address, to_.zec, { label: "Payung ZEC", message: `Order ${to_.salt.slice(0, 10)}` }) : "";
+
+      const noirBadge = zcash
+        ? el("span", { className: `badge ${zcash.test ? "good" : "bad"}` }, zcash.test ? say("Connected · Testnet", "Tersambung · Testnet") : say("Connected · Mainnet", "Tersambung · Mainnet"))
+        : noirInstalled
+          ? el("span", { className: "badge good" }, say(noirVersion ? `Detected v${noirVersion}` : "Detected", noirVersion ? `Terdeteksi v${noirVersion}` : "Terdeteksi"))
+          : noirChecking
+            ? el("span", { className: "badge" }, say("Checking…", "Memeriksa…"))
+            : el("span", { className: "badge" }, say("Not installed", "Belum terpasang"));
+
+      const noirDetail = zcash
+        ? say(
+            `${short(zcash.address)}${zcash.balance ? ` · ${zcash.balance} ${zcash.test ? "TAZ" : "ZEC"}` : zcash.state === "locked" ? " · Locked" : zcash.state === "silent" ? " · No answer" : " · Syncing"}`,
+            `${short(zcash.address)}${zcash.balance ? ` · ${zcash.balance} ${zcash.test ? "TAZ" : "ZEC"}` : zcash.state === "locked" ? " · Terkunci" : zcash.state === "silent" ? " · Nggak menjawab" : " · Sinkron"}`,
+          )
+        : noirInstalled
+          ? say("Browser extension ready for shielded TAZ payment.", "Ekstensi browser siap buat pembayaran TAZ privat.")
+          : noirChecking
+            ? say("Looking for window.noirwallet in this browser.", "Mencari window.noirwallet di browser ini.")
+            : say("Install NoirWallet, scan the QR with Zodl/Zingo/Zkool, or let Payung pay.", "Pasang NoirWallet, pindai QR pakai Zodl/Zingo/Zkool, atau biar Payung yang bayar.");
+
+      const noirActions: HTMLElement[] = zcash
+        ? [button(say("Wallet details", "Detail dompet"), () => openWallet(undefined, 1), false)]
+        : noirInstalled
+          ? [button(say("Connect NoirWallet", "Sambungkan NoirWallet"), () => void linkNoir(), false)]
+          : [
+              el("a", { className: "pill glass", href: NOIR_INSTALL_URL, target: "_blank", rel: "noopener noreferrer" }, say("Get NoirWallet", "Pasang NoirWallet")),
+              button(say("Re-check", "Cek lagi"), () => void detectNoir(true).then(() => !busy && step === "pay" && keepFocus(root, draw)), false),
+            ];
+
+      const noirCard = el("div", { className: "noir-card", "data-noir-state": zcash ? (zcash.test ? "connected-testnet" : "connected-mainnet") : noirPresence },
+        el("div", { className: "noir-head" },
+          el("span", { className: "mk" }, el("img", { src: "/wallets/noir.webp", alt: "", width: 44, height: 44, draggable: false })),
+          el("div", { className: "noir-meta" }, el("div", { className: "row" }, el("b", {}, "NoirWallet"), noirBadge), el("small", {}, noirDetail))),
+        el("div", { className: "actions" }, ...noirActions));
+
+      const noirBtn = (main: boolean) => {
+        const b = button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec, main);
+        if (noirMainnet) b.disabled = true;
+        return b;
+      };
+      const demoBtn = (main: boolean) => button(say("No wallet? Payung pays", "Dibayarin Payung aja"), payDemo, main);
+
+      const payButtons: HTMLElement[] = noirInstalled
+        ? [noirBtn(true), ...(free && relayOn ? [demoBtn(false)] : [])]
+        : (free && relayOn ? [demoBtn(true)] : []);
+
+      const qrBox = !zecTx && to_ ? (() => {
+        const wrap = el("div", { className: "qr-row", "data-zcash-uri": uri });
+        const img = el("div", { className: "qr-svg" });
+        img.innerHTML = qrSvg(uri, say("Zcash Testnet payment QR code", "Kode QR pembayaran Zcash Testnet"));
+        wrap.append(
+          img,
+          el("div", { className: "qr-meta" },
+            el("b", {}, say("Scan or pay from any Zcash Testnet wallet", "Pindai atau bayar dari dompet Zcash Testnet mana pun")),
+            el("p", { className: "note" }, say("ZIP-321 URI pre-fills the exact amount and on-chain P2SH order address. No memo is needed because the script hash binds your order.", "URI ZIP-321 mengisi jumlah persis dan alamat P2SH pesanan dari kontrak. Memo tidak perlu karena hash skripnya sudah mengikat pesanan lu.")),
+            el("div", { className: "actions" },
+              copyButton(say("Copy address", "Salin alamat"), to_.address),
+              copyButton(say("Copy amount", "Salin jumlah"), to_.zec),
+              copyButton(say("Copy URI", "Salin URI"), uri))));
+        return wrap;
+      })() : null;
+
       return [
-        title(zecTx ? say("Test ZEC sent.", "ZEC mainan terkirim.") : free && !zcash ? say("Pay with test ZEC.", "Bayar pakai ZEC mainan.") : say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.")),
+        title(zecTx ? say("Test ZEC sent.", "ZEC mainan terkirim.") : noirInstalled ? say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.") : say("Pay with test ZEC.", "Bayar pakai ZEC mainan.")),
         ...(zecTx ? [] : [seg]),
+        noirCard,
+        ...(noirMainnet ? [p(say("NoirWallet is on Mainnet, so sending is disabled. Open NoirWallet Settings, Developer Settings, enable Testnet Mode, then unlock again.", "NoirWallet lagi di Mainnet, jadi kirim dimatikan. Buka Settings NoirWallet, Developer Settings, nyalakan Testnet Mode, lalu buka kunci lagi."), "bad")] : []),
         el("dl", { className: "facts small" },
           row(say("Ticket price", "Harga tiket"), usd(cost(), 2)),
           row(say("Send exactly", "Kirim persis"), to_ ? `${to_.zec} TAZ` : "…"),
-          row(say("To this order’s address", "Ke alamat pesanan ini"), to_ ? el("code", { title: to_.address }, short(to_.address)) : "…"),
-          ...(zcash?.test && zcash.balance ? [row(say("Your test ZEC", "ZEC mainan lu"), `${zcash.balance} TAZ`)] : [])),
+          row(say("Order deposit address", "Alamat setor pesanan"), to_ ? el("code", { title: to_.address }, short(to_.address)) : "…"),
+          row(say("On-chain order binding", "Pengikat pesanan on-chain"), to_ ? el("code", { title: to_.salt }, short(to_.salt)) : "…"),
+          ...(to_?.proofAddress ? [row(say("Trustless SPV address (ZecProofDesk)", "Alamat SPV tanpa server (ZecProofDesk)"), el("code", { title: to_.proofAddress }, short(to_.proofAddress)))] : []),
+          ...(zcash?.test && zcash.balance ? [row(say("Your shielded balance", "Saldo privat lu"), `${zcash.balance} TAZ`)] : [])),
         ...(deposit === "none" ? [p(say("The contract could not be read, so there is no address yet.", "Kontraknya gagal dibaca, jadi alamatnya belum ada."), "bad"), actions(button(say("Try again", "Coba lagi"), () => { deposit = null; draw(); }))]
           : [
-            el("p", { id: "zec-state", role: "status" }, to_ ? zecState() : say("Asking the contract for the address.", "Minta alamatnya ke kontrak.")),
+            el("p", { id: "zec-state", role: "status" }, to_
+              ? (relayOn ? zecState() : zecTx ? say("Broadcast to Zcash Testnet. Payung's auto-watcher is offline on this host.", "Terkirim ke Zcash Testnet. Pemantau otomatis Payung sedang offline di host ini.") : say("Order address read straight from BSC Testnet. Ready for NoirWallet or QR scan.", "Alamat pesanan dibaca langsung dari BSC Testnet. Siap buat NoirWallet atau pindai QR."))
+              : say("Asking the contract for the address.", "Minta alamatnya ke kontrak.")),
+            ...(!relayOn ? [p(say("Automatic relay watcher and wallet-free Payung demo tries are offline on this host. NoirWallet direct broadcast and Test dollars still work.", "Pemantau otomatis dan coba gratis tanpa dompet sedang offline di host ini. Kirim langsung lewat NoirWallet dan Dolar mainan tetap jalan."), "note")] : []),
             ...(reopened && !zecTx && to_ ? [p(say("Already paid for these tickets? Don’t pay again. A payment shows here a few minutes after it is sent, and a second one can’t be returned.", "Sudah pernah bayar tiket ini? Jangan bayar lagi. Pembayaran baru kelihatan di sini beberapa menit setelah dikirim, dan pembayaran kedua nggak bisa dikembalikan."), "bad")] : []),
             ...(zecTx ? [el("a", { className: "tx", href: zcashTx(zecTx), target: "_blank", rel: "noopener noreferrer" }, say("See the payment on Zcash Testnet", "Lihat pembayarannya di Zcash Testnet"))]
-              : to_ ? [actions(...payButtons, copyButton(say("Copy address", "Salin alamat"), to_.address), copyButton(say("Copy amount", "Salin jumlah"), to_.zec))] : []),
-            ...(!zecTx && !zcash && to_ ? [p(free
+              : to_ && payButtons.length ? [actions(...payButtons)] : []),
+            ...(qrBox ? [qrBox] : []),
+            ...(!zecTx && !zcash && to_ && relayOn ? [p(free
               ? say("If Payung pays, it sends real test ZEC from its own public address. The rest works the same. Your own shielded ZEC is what hides the buyer.", "Kalau Payung yang bayar, dia kirim ZEC mainan sungguhan dari alamat publiknya sendiri. Sisanya sama persis. Yang bikin pembelinya nggak kelihatan itu ZEC privat punya lu sendiri.")
               : say("No wallet? Choose one ticket and Payung can pay for it.", "Nggak punya dompet? Pilih satu tiket, nanti bisa dibayarin Payung."), "note")] : []),
-            p(say("The contract makes this address from your ticket codes, so anyone can match the payment to the ticket. You need no BNB. Payung’s server watches Zcash Testnet and confirms the payment to the contract, so you trust it for that step.", "Alamat ini dibuat kontrak dari kode tiket lu, jadi siapa pun bisa mencocokkan pembayaran dan tiketnya. Lu nggak butuh BNB. Server Payung memantau Zcash Testnet lalu melapor ke kontrak, jadi di langkah ini lu percaya ke server itu."), "note"),
+            p(say("ZecDesk derives this P2SH address on-chain from your ticket commitments (orderSalt), so anyone can verify payment-to-ticket binding without BNB. The trustless ZecProofDesk SPV verifier below uses a separate Zcash key so one payment can never mint on both desks.", "ZecDesk menurunkan alamat P2SH ini di kontrak dari komitmen tiket lu (orderSalt), jadi siapa pun bisa mencocokkan pembayaran dan tiket tanpa BNB. Pemeriksa SPV ZecProofDesk di bawah memakai kunci Zcash terpisah supaya satu pembayaran tidak bisa mencetak tiket di dua meja."), "note"),
           ]),
         ...(zecTx ? [] : [el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
           el("ol", { className: "how-to" },
             el("li", {}, say("In NoirWallet open the menu (☰), Settings, Developer Settings. Turn on Testnet Mode, press Enable & Restart, then unlock it.", "Di NoirWallet buka menu (☰), Settings, Developer Settings. Nyalakan Testnet Mode, tekan Enable & Restart, lalu buka kuncinya.")),
             el("li", {}, say("Copy your shielded address. It starts with utest1.", "Salin alamat privat lu. Depannya utest1.")),
             el("li", {}, say("Ask for 1 TAZ here: ", "Minta 1 TAZ di sini: "), ...TAZ_FAUCETS.flatMap((u, i) => [...(i ? [say(" or ", " atau ")] : []), el("a", { className: "tx", href: u, target: "_blank", rel: "noopener noreferrer" }, new URL(u).hostname)]), "."),
-            el("li", {}, say("Any other Zcash testnet wallet works too. Send the exact amount to the address above.", "Dompet Zcash testnet lain juga bisa. Kirim jumlah persisnya ke alamat di atas."))))]),
+            el("li", {}, say("Any other Zcash testnet wallet works too. Scan the QR above or send the exact amount to the order address.", "Dompet Zcash testnet lain juga bisa. Pindai QR di atas atau kirim jumlah persisnya ke alamat pesanan."))))]),
       ];
     },
     wait: () => {
@@ -878,6 +966,66 @@ export function startApp() {
   }
   setInterval(() => open && !document.hidden && tick(), 500);
 
+  // -------------------------------------------------------------- trustless SPV board
+
+  let spvSummary: SpvSummary | "loading" | "down" | null = null;
+  let spvProof: SpvLiveVerification | "busy" | "down" | null = null;
+  async function loadSpv() {
+    if (!proofDeployment || !open || !live) return;
+    if (spvSummary && spvSummary !== "down") return;
+    spvSummary = "loading";
+    drawSpv();
+    spvSummary = await import("./spv.ts").then((m) => m.readSpvSummary()).catch((e) => (console.warn(e), "down" as const));
+    drawSpv();
+  }
+  async function runSpvCheck() {
+    if (!proofDeployment || spvProof === "busy") return;
+    spvProof = "busy";
+    drawSpv();
+    spvProof = await import("./spv.ts").then((m) => m.verifyLiveSpvProof()).catch((e) => (console.warn(e), "down" as const));
+    drawSpv();
+  }
+  function drawSpv() {
+    const host = $("spv-board");
+    host.hidden = !live || !proofDeployment;
+    if (host.hidden || !proofDeployment) return;
+    const s = spvSummary && typeof spvSummary === "object" ? spvSummary : null;
+    const verified = spvProof && typeof spvProof === "object" ? spvProof : null;
+    const checkBtn = el("button", { type: "button", className: "pill white", disabled: spvProof === "busy", onclick: () => void runSpvCheck() },
+      spvProof === "busy" ? say("Verifying on BSC Testnet…", "Memeriksa di BSC Testnet…") : say("Verify live SPV proof", "Verifikasi bukti SPV langsung"));
+    const headerCard = el("div", { className: "glass spv-card" },
+      el("div", { className: "row between" },
+        el("div", {},
+          el("span", { className: "label" }, say("Trustless Zcash Light Client", "Light Client Zcash Tanpa Server")),
+          el("h3", {}, "ZecProofDesk + ZcashHeaderChain")),
+        el("span", { className: `badge ${s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""}` },
+          s ? say(`${s.verifiedHeaders} Equihash headers`, `${s.verifiedHeaders} header Equihash`) : spvSummary === "down" ? say("RPC offline", "RPC offline") : say("Reading RPC…", "Membaca RPC…"))),
+      p(say(
+        "The live checkout above uses ZecDesk (3 Zcash blocks, instant UX via relay). For zero server trust, Payung also deploys ZcashHeaderChain + ZecProofDesk on BSC Testnet: Solidity verifies Equihash(200,9) headers via EIP-152 BLAKE2F and proves Sapling/Orchard shielded payments on-chain.",
+        "Jalur bayar di atas memakai ZecDesk (3 blok Zcash, cepat lewat relayer). Tanpa percaya server, Payung juga memasang ZcashHeaderChain + ZecProofDesk di BSC Testnet: Solidity memeriksa header Equihash(200,9) lewat EIP-152 BLAKE2F dan membuktikan pembayaran privat Sapling/Orchard langsung di kontrak."
+      ), "note"),
+      el("dl", { className: "facts small" },
+        row(say("ZcashHeaderChain tip", "Ujung ZcashHeaderChain"), s ? num(s.tipHeight) : "…"),
+        row(say("Checkpoint height", "Tinggi titik awal"), s ? num(s.checkpointHeight) : "…"),
+        row(say("Verified shielded block", "Blok privat terverifikasi"), s ? `${num(s.paymentBlock.height)} (${s.paymentBlock.confirmations}/${s.requiredConfirmations} ${say("confs", "konf")})` : "…", s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""),
+        row(say("SPV desk contract", "Kontrak meja SPV"), el("a", { className: "tx", href: proofSourceLink("ZecProofDesk")!, target: "_blank", rel: "noopener noreferrer" }, short(proofDeployment.contracts.ZecProofDesk.address)))),
+      el("div", { className: "actions" },
+        checkBtn,
+        el("a", { className: "pill glass", href: "/proof" }, say("Open full SPV inspector", "Buka pemeriksa SPV lengkap"))),
+      ...(spvProof === "down" ? [p(say("BSC Testnet RPC did not answer. Try again.", "RPC BSC Testnet nggak menjawab. Coba lagi."), "bad")] : []),
+      ...(verified ? [el("div", { className: "spv-result", role: "status" },
+        el("b", { className: "good" }, say("Verified live via BSC Testnet EVM eth_call (no wallet, no server)", "Terverifikasi langsung lewat eth_call EVM BSC Testnet (tanpa dompet, tanpa server)")),
+        el("dl", { className: "facts small" },
+          row(say("Equihash(200,9) PoW", "PoW Equihash(200,9)"), verified.equihashValid ? say(`Valid (${verified.headerBytes} B header)`, `Sah (header ${verified.headerBytes} B)`) : say("Invalid", "Tidak sah"), verified.equihashValid ? "good" : "bad"),
+          row(say("Shielded pool check", "Cek kolam privat"), verified.shielded ? say("Shielded (0 transparent inputs)", "Privat (0 masukan publik)") : say("Transparent", "Transparan"), verified.shielded ? "good" : ""),
+          row(say("Verified payment", "Pembayaran terbukti"), `${verified.zec} TAZ -> ${short(verified.depositAddress)}`),
+          row(say("Merkle inclusion", "Bukti Merkle"), say(`Block ${num(verified.blockHeight)} · depth ${verified.merkleDepth} · ${verified.blockConfirmations} confs`, `Blok ${num(verified.blockHeight)} · kedalaman ${verified.merkleDepth} · ${verified.blockConfirmations} konf`))),
+        el("div", { className: "go" },
+          tx(verified.buyTx, say("SPV ticket tx", "Tx tiket SPV")),
+          el("a", { className: "tx", href: zcashTx(verified.zcashTx), target: "_blank", rel: "noopener noreferrer" }, say("Shielded Zcash tx", "Tx privat Zcash"))))] : []));
+    host.replaceChildren(headerCard);
+  }
+
   async function choose(next: boolean) {
     live = next;
     document.documentElement.classList.toggle("live", live);
@@ -890,8 +1038,11 @@ export function startApp() {
     }
     reset();
     drawSaved();
+    drawSpv();
     if (live) {
       void board();
+      void loadSpv();
+      void detectNoir();
       void checkRelay().then(() => !busy && keepFocus(root, draw));
     }
   }
@@ -901,12 +1052,15 @@ export function startApp() {
   render(() => {
     if (!busy) draw();
     drawSaved();
-    if (live) drawBoard();
+    if (live) {
+      drawBoard();
+      drawSpv();
+    }
   });
   let drawnFor = "";
   onWallet(() => {
-    // Akun berganti mengubah saran privasi dan tulisan tombol. Saldo ZEC cuma tampil di langkah bayar.
-    const now = JSON.stringify([account?.address, account?.chainId, step === "pay" && withZec && zcash]);
+    // Akun berganti mengubah saran privasi dan tulisan tombol. Status NoirWallet ikut menyegarkan langkah bayar ZEC.
+    const now = JSON.stringify([account?.address, account?.chainId, step === "pay" && withZec && [noirPresence, noirVersion, zcash]]);
     if (now === drawnFor) return;
     drawnFor = now;
     if (busy || (step !== "pay" && step !== "collect")) return;
@@ -919,7 +1073,11 @@ export function startApp() {
       open = visible;
       if (!visible) return;
       if (first && live) void choose(true);
-      else void board();
+      else {
+        void board();
+        void loadSpv();
+        void detectNoir();
+      }
       first = false;
     },
   };
