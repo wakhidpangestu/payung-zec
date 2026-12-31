@@ -61,7 +61,7 @@ Start with the **[live proof page](https://payung-zec.vercel.app/proof)** (no wa
 | ZcashHeaderChain | Trustless on-chain Zcash Equihash(200, 9) light client | [`0xcfc8ac7fbea02bd61fa6538682ece6997a58351a`](https://repo.sourcify.dev/97/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a) |
 | ZecProofDesk | Trustless SPV ZEC desk (no server signature) | [`0x29979da4625604236e99576e2c2a6d9ff65d00ea`](https://repo.sourcify.dev/97/0x29979da4625604236e99576e2c2a6d9ff65d00ea) |
 
-The remaining five contracts (`TestUSDT`, `TestnetPriceSource`, `Semaphore`, `SemaphoreVerifier`, and `ZecProofDesk`'s `PayungPool`) are listed in [`docs/SECURITY.md`](docs/SECURITY.md#deployment). All nine match their source code exactly (`exact_match`) on Sourcify.
+The remaining five contracts (`TestUSDT`, `TestnetPriceSource`, `Semaphore`, `SemaphoreVerifier`, and `ZecProofDesk`'s `PayungPool`) are listed in [`docs/SECURITY.md`](docs/SECURITY.md#deployment). All nine match their source code exactly (`exact_match`) on Sourcify and are verified on BscScan Testnet.
 
 A full round paid with real test ZEC, made on the live site on 25 December 2026: [payment on Zcash Testnet](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [end price](https://testnet.bscscan.com/tx/0x3c36b04c4dc55c03959882d15ccc3c9f8c9135d2d5a679fdaaed9bce3f06be18), [payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). It was the only ticket in its batch, so it proves the route, not the privacy.
 

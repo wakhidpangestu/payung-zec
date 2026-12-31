@@ -16,7 +16,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 | Browser tests on a local chain with a simulated Zcash node | Payment with test ZEC through to payout, reopening a file, closing the page after paying, and 10 screen size and language combinations |
 | Full round on BSC Testnet | Two purchases, one settlement, two payouts to new addresses, second use of a ticket refused |
 | Real test ZEC, live site | One ticket paid on Zcash Testnet from a shielded balance, confirmed by the live server, settled and paid out on BSC Testnet. See [Deployment](#deployment) |
-| Source code match | Sourcify: exact match for 6 of 6, see [Deployment](#deployment). Not yet submitted to BscScan |
+| Source code match | Sourcify (`exact match`) and BscScan Testnet: verified for all 9 contracts, see [Deployment](#deployment) |
 
 ## Found and fixed
 
@@ -152,24 +152,24 @@ Nine versions still pass every test, because the change makes no difference:
 - The starting block was picked by us. Its difficulty values were worked out from the blocks before it with Zcash's rules, and the last one was compared with the real header.
 - If nobody sends headers, a payment waits. It is not lost, because anyone can send them later.
 
-| Contract | Address | Sourcify |
-|---|---|---|
-| ZcashHeaderChain | [`0xcfc8ac7fbea02bd61fa6538682ece6997a58351a`](https://repo.sourcify.dev/97/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a) | exact match |
-| ZecProofDesk | [`0x29979da4625604236e99576e2c2a6d9ff65d00ea`](https://repo.sourcify.dev/97/0x29979da4625604236e99576e2c2a6d9ff65d00ea) | exact match |
-| PayungPool of this desk | [`0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE`](https://repo.sourcify.dev/97/0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE) | exact match |
+| Contract | Address | Sourcify | BscScan |
+|---|---|---|---|
+| ZcashHeaderChain | [`0xcfc8ac7fbea02bd61fa6538682ece6997a58351a`](https://repo.sourcify.dev/97/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a) | exact match | [verified](https://testnet.bscscan.com/address/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a#code) |
+| ZecProofDesk | [`0x29979da4625604236e99576e2c2a6d9ff65d00ea`](https://repo.sourcify.dev/97/0x29979da4625604236e99576e2c2a6d9ff65d00ea) | exact match | [verified](https://testnet.bscscan.com/address/0x29979da4625604236e99576e2c2a6d9ff65d00ea#code) |
+| PayungPool of this desk | [`0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE`](https://repo.sourcify.dev/97/0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE) | exact match | [verified](https://testnet.bscscan.com/address/0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE#code) |
 
 ## Deployment
 
 BSC Testnet, chain 97, 25 December 2026.
 
-| Contract | Address | Sourcify |
-|---|---|---|
-| PayungPool | [`0x3922198e32202E113CA5208CD2672b086D1E71a5`](https://repo.sourcify.dev/97/0x3922198e32202E113CA5208CD2672b086D1E71a5) | exact match |
-| ZecDesk | [`0x6b95a81e9215ff8f079edde4843f234ce3ea403a`](https://repo.sourcify.dev/97/0x6b95a81e9215ff8f079edde4843f234ce3ea403a) | exact match |
-| TestUSDT | [`0x3a05a4f3d05b92d5dbf481336c405a22e4761eee`](https://repo.sourcify.dev/97/0x3a05a4f3d05b92d5dbf481336c405a22e4761eee) | exact match |
-| TestnetPriceSource | [`0x1f793673717f9D7D29593dA60A9B492399478735`](https://repo.sourcify.dev/97/0x1f793673717f9D7D29593dA60A9B492399478735) | exact match |
-| Semaphore | [`0x986a8364af5a40a62298f7c22f9f003a3467a821`](https://repo.sourcify.dev/97/0x986a8364af5a40a62298f7c22f9f003a3467a821) | exact match |
-| SemaphoreVerifier | [`0x75e6f9b842f7eb7ab40cac686007e0fce979755a`](https://repo.sourcify.dev/97/0x75e6f9b842f7eb7ab40cac686007e0fce979755a) | exact match |
+| Contract | Address | Sourcify | BscScan |
+|---|---|---|---|
+| PayungPool | [`0x3922198e32202E113CA5208CD2672b086D1E71a5`](https://repo.sourcify.dev/97/0x3922198e32202E113CA5208CD2672b086D1E71a5) | exact match | [verified](https://testnet.bscscan.com/address/0x3922198e32202E113CA5208CD2672b086D1E71a5#code) |
+| ZecDesk | [`0x6b95a81e9215ff8f079edde4843f234ce3ea403a`](https://repo.sourcify.dev/97/0x6b95a81e9215ff8f079edde4843f234ce3ea403a) | exact match | [verified](https://testnet.bscscan.com/address/0x6b95a81e9215ff8f079edde4843f234ce3ea403a#code) |
+| TestUSDT | [`0x3a05a4f3d05b92d5dbf481336c405a22e4761eee`](https://repo.sourcify.dev/97/0x3a05a4f3d05b92d5dbf481336c405a22e4761eee) | exact match | [verified](https://testnet.bscscan.com/address/0x3a05a4f3d05b92d5dbf481336c405a22e4761eee#code) |
+| TestnetPriceSource | [`0x1f793673717f9D7D29593dA60A9B492399478735`](https://repo.sourcify.dev/97/0x1f793673717f9D7D29593dA60A9B492399478735) | exact match | [verified](https://testnet.bscscan.com/address/0x1f793673717f9D7D29593dA60A9B492399478735#code) |
+| Semaphore | [`0x986a8364af5a40a62298f7c22f9f003a3467a821`](https://repo.sourcify.dev/97/0x986a8364af5a40a62298f7c22f9f003a3467a821) | exact match | [verified](https://testnet.bscscan.com/address/0x986a8364af5a40a62298f7c22f9f003a3467a821#code) |
+| SemaphoreVerifier | [`0x75e6f9b842f7eb7ab40cac686007e0fce979755a`](https://repo.sourcify.dev/97/0x75e6f9b842f7eb7ab40cac686007e0fce979755a) | exact match | [verified](https://testnet.bscscan.com/address/0x75e6f9b842f7eb7ab40cac686007e0fce979755a#code) |
 
 Semaphore has no official deployment on BNB Chain at its usual address, so the unchanged version 4.14.5 was deployed for this project.
 
