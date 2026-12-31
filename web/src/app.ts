@@ -825,14 +825,14 @@ export function startApp() {
       el("div", { className: "row between" }, el("h3", {}, now ? say(`Batch ${now.id}`, `Rombongan ${now.id}`) : say("No batch yet", "Belum ada rombongan")),
         el("span", { className: "label", id: "batch-phase" })),
       dots,
-      p(now ? say(`${now.tickets} tickets, all identical. Nobody can tell which are yours.`, `${now.tickets} tiket, semuanya kembar. Nggak ada yang tahu mana punya lu.`) : say("Your purchase opens the first one.", "Pembelian lu yang membuka rombongan pertama."), "note"),
+      p(now ? say(`${now.tickets} ${now.tickets === 1 ? "ticket" : "tickets"}, all identical. Nobody can tell which are yours.`, `${now.tickets} tiket, semuanya kembar. Nggak ada yang tahu mana punya lu.`) : say("Your purchase opens the first one.", "Pembelian lu yang membuka rombongan pertama."), "note"),
       el("dl", { className: "facts small" },
         row(say("Locked for payouts", "Dikunci buat ganti rugi"), usd(state.locked, 0)),
         row(say("Held by the contract", "Dipegang kontrak"), usd(state.held, 0)),
         row(say("Latest block", "Blok terakhir"), num(state.block))));
     $("history").replaceChildren(...state.batches.slice(1).map((b) =>
       el("li", {}, el("b", {}, String(b.id)), el("span", {}, say(...PHASE[b.phase])),
-        el("span", {}, say(`${b.tickets} tickets`, `${b.tickets} tiket`)),
+        el("span", {}, say(`${b.tickets} ${b.tickets === 1 ? "ticket" : "tickets"}`, `${b.tickets} tiket`)),
         el("strong", { className: b.payout ? "good" : "" }, b.phase === "settled" || b.phase === "expired" || b.phase === "refunded" ? usd(b.payout, 2) : "–"))));
     tick();
   }

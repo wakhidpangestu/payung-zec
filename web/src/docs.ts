@@ -1,15 +1,40 @@
 // Dokumen untuk pengguna dan juri, dua bahasa. HTML di sini ditulis sendiri, bukan dari luar.
-import { deployment, SCAN, sourceLink } from "./deployment.ts";
+import { deployment, proofDeployment, proofSourceLink, SCAN, sourceLink } from "./deployment.ts";
 import { total } from "./audit.ts";
 import { $, el, render, say } from "./ui.ts";
+import { zcashTx } from "./zec.ts";
 
 const at = (name: keyof NonNullable<typeof deployment>["contracts"]) => {
   const c = deployment?.contracts[name];
   return c ? `<a href="${sourceLink(name)}" target="_blank" rel="noopener noreferrer"><code>${c.address}</code></a>` : say("not installed yet", "belum dipasang");
 };
+const proofAt = (name: keyof NonNullable<typeof proofDeployment>["contracts"]) => {
+  const c = proofDeployment?.contracts[name];
+  return c ? `<a href="${proofSourceLink(name)}" target="_blank" rel="noopener noreferrer"><code>${c.address}</code></a>` : say("not installed yet", "belum dipasang");
+};
 
 const tx = (hash: string | undefined, label: string) =>
   hash ? `<li><a href="${SCAN}/tx/${hash}" target="_blank" rel="noopener noreferrer">${label}</a></li>` : "";
+const proofRound = () => {
+  const p = proofDeployment;
+  if (!p) return "";
+  const rows = (["ZcashHeaderChain", "ZecProofDesk", "PayungPool"] as const)
+    .map((n) => `<tr><td>${n === "PayungPool" ? say("PayungPool (SPV desk)", "PayungPool (meja SPV)") : n}</td><td>${proofAt(n)}</td></tr>`)
+    .join("");
+  const headersTx = p.headers[0]?.tx;
+  const list = [
+    `<li><a href="${zcashTx(p.round.zcashTx)}" target="_blank" rel="noopener noreferrer">${say(`Shielded Zcash Testnet payment (block ${p.round.zcashBlock})`, `Pembayaran privat Zcash Testnet (blok ${p.round.zcashBlock})`)}</a></li>`,
+    tx(headersTx, say(`${p.headers[0]?.blocks ?? 18} Zcash block headers verified on-chain (Equihash)`, `${p.headers[0]?.blocks ?? 18} kepala blok Zcash diperiksa di kontrak (Equihash)`)),
+    tx(p.round.buy, say("Ticket issued by ZecProofDesk without a server", "Tiket dibuat ZecProofDesk tanpa server")),
+    tx(p.round.claim, say("Payout to a brand-new address", "Pencairan ke alamat baru")),
+  ].join("");
+  return `<h3>${say("Trustless Zcash SPV verifier (deployed on BSC Testnet)", "Pemeriksa SPV Zcash tanpa server (terpasang di BSC Testnet)")}</h3>
+    <p>${say(
+      "ZecProofDesk removes server trust by checking Zcash Equihash block headers and transaction Merkle proofs directly in Solidity. It is deployed, verified on Sourcify, and proved a real shielded payment end-to-end. The live site still routes through ZecDesk until a continuous header relayer is funded.",
+      "ZecProofDesk menghilangkan kepercayaan ke server dengan memeriksa kepala blok Equihash Zcash dan bukti Merkle transaksi langsung di Solidity. Kontraknya sudah terpasang, terverifikasi di Sourcify, dan sudah membuktikan pembayaran privat sungguhan sampai cair. Situs ini masih memakai ZecDesk sampai ada relayer kepala blok yang berjalan terus."
+    )}</p>
+    <table class="wide-table">${rows}</table><ul>${list}</ul>`;
+};
 /** Putaran percobaan pertama waktu kontrak dipasang, tiap langkah bisa dibuka di BscScan. */
 const firstRound = () => {
   const r = deployment?.round;
@@ -84,16 +109,16 @@ const DOCS: { id: string; name: [string, string]; body: () => string }[] = [
       const rows = (["PayungPool", deployment?.contracts.ZecDesk ? "ZecDesk" : "TestnetDesk", "Semaphore", "SemaphoreVerifier", "TestUSDT", "TestnetPriceSource"] as const).map((n) => `<tr><td>${n}</td><td>${at(n)}</td></tr>`).join("");
       return say(
         `<p>BSC Testnet, chain 97. Every address opens its verified source code.</p><table class="wide-table">${rows}</table>
-         <ul><li><b>PayungPool</b> holds the money, the rules and the claims. The testnet and mainnet versions are the same contract.</li><li><b>PayBox</b> is a one-time address made for each purchase, so any wallet or swap service can pay.</li><li><b>PythMedian</b> takes the middle of five signed Pyth prices on mainnet. Pyth’s testnet contract rejects fresh data, so testnet uses a pretend price.</li><li><b>ZecDesk</b> owns the testnet pool and opens the owner’s buttons to everyone. It also works out one Zcash Testnet address per order, straight from the ticket codes, and turns a payment to it into tickets. A small server confirms that payment, because the contract can’t read Zcash itself.</li></ul>${firstRound()}`,
+         <ul><li><b>PayungPool</b> holds the money, the rules and the claims. The testnet and mainnet versions are the same contract.</li><li><b>PayBox</b> is a one-time address made for each purchase, so any wallet or swap service can pay.</li><li><b>PythMedian</b> takes the middle of five signed Pyth prices on mainnet. Pyth’s testnet contract rejects fresh data, so testnet uses a pretend price.</li><li><b>ZecDesk</b> owns the testnet pool and opens the owner’s buttons to everyone. It also works out one Zcash Testnet address per order, straight from the ticket codes, and turns a payment to it into tickets. A small server confirms that payment for the live site.</li></ul>${firstRound()}${proofRound()}`,
         `<p>BSC Testnet, jaringan 97. Tiap alamat membuka kode sumber yang sudah terverifikasi.</p><table class="wide-table">${rows}</table>
-         <ul><li><b>PayungPool</b> memegang uang, aturan, dan pencairan. Versi testnet dan jaringan utama kontraknya sama.</li><li><b>PayBox</b> itu alamat sekali pakai buat tiap pembelian, jadi dompet atau layanan tukar mana pun bisa bayar.</li><li><b>PythMedian</b> mengambil harga tengah dari lima harga Pyth bertanda tangan di jaringan utama. Kontrak testnet Pyth menolak data baru, jadi testnet pakai harga mainan.</li><li><b>ZecDesk</b> memiliki kontrak testnet dan membuka tombol pemilik buat semua orang. Dia juga menghitung satu alamat Zcash Testnet buat tiap pesanan, langsung dari kode tiketnya, lalu mengubah pembayarannya jadi tiket. Server kecil yang melaporkan pembayarannya, karena kontraknya nggak bisa baca Zcash sendiri.</li></ul>${firstRound()}`);
+         <ul><li><b>PayungPool</b> memegang uang, aturan, dan pencairan. Versi testnet dan jaringan utama kontraknya sama.</li><li><b>PayBox</b> itu alamat sekali pakai buat tiap pembelian, jadi dompet atau layanan tukar mana pun bisa bayar.</li><li><b>PythMedian</b> mengambil harga tengah dari lima harga Pyth bertanda tangan di jaringan utama. Kontrak testnet Pyth menolak data baru, jadi testnet pakai harga mainan.</li><li><b>ZecDesk</b> memiliki kontrak testnet dan membuka tombol pemilik buat semua orang. Dia juga menghitung satu alamat Zcash Testnet buat tiap pesanan, langsung dari kode tiketnya, lalu mengubah pembayarannya jadi tiket. Server kecil yang melaporkan pembayarannya buat situs ini.</li></ul>${firstRound()}${proofRound()}`);
     },
   },
   {
     id: "security", name: ["Audit report", "Laporan audit"],
     body: () => say(
       `<p>This is our own review from 24 December 2026, extended the next day to cover ZEC payments. No outside firm has audited the contracts, and no review can promise that code is free of bugs.</p>
-       <h3>What we did</h3><ul><li>Read all of our contracts and the server line by line, then wrote attacks against them.</li><li>${total} automated tests, all passing. They include random inputs, long random sequences that check the contract can always pay, and real zero-knowledge proofs.</li><li>Broke the code on purpose in 261 ways, one line at a time. The tests caught 252. The other 9 behave exactly like the original.</li><li>Ran the Slither scanner. Its two high warnings are about calls to the price contract during start and settle. Every function that moves money shares one lock, so a call back in is refused.</li></ul>
+       <h3>What we did</h3><ul><li>Read all of our contracts and the server line by line, then wrote attacks against them.</li><li>${total} automated tests for the site contracts plus 36 tests for ZecProofDesk and Zcash SPV (116 Foundry tests total, all passing), plus 19 web unit tests. They include random inputs, long random sequences that check the contract can always pay, real zero-knowledge proofs, and real Zcash Testnet headers and shielded transactions.</li><li>Broke the site contracts on purpose in 261 ways, one line at a time (252 caught, 9 equivalent), plus 19 of 19 mutations caught on ZecProofDesk.</li><li>Ran the Slither scanner. Its two high warnings are about calls to the price contract during start and settle. Every function that moves money shares one lock, so a call back in is refused.</li></ul>
        <h3>Found and fixed</h3><table><tr><th>Finding</th><th>Severity</th><th>Fix</th></tr>
        <tr><td>Anyone could turn an overpayment into extra tickets in a later batch</td><td>Medium</td><td>Each order becomes tickets once</td></tr>
        <tr><td>Holders lost the payout if no price arrived in three days</td><td>Design</td><td>Seven days, open to anyone</td></tr>
@@ -107,7 +132,7 @@ const DOCS: { id: string; name: [string, string]; body: () => string }[] = [
        <h3>Attacks that fail</h3><ul><li>Using a ticket twice, also with an altered proof or a disguised ticket mark.</li><li>Changing the recipient or the fee of someone else’s proof.</li><li>Burning someone’s proof on the public Semaphore contract to block them.</li><li>The owner withdrawing reserved money, or pausing payouts.</li></ul>
        <h3>Risks that remain</h3><ul><li>If nobody sends the day 7 price within seven days, holders only get the ticket price back. The provider gains from that, so a second party must be able to send it.</li><li>We rely on Pyth, USDT, Semaphore and its trusted setup.</li><li>A wrong token sent to a one-time address can’t be recovered.</li><li>One server confirms ZEC payments to the test contract. If its key leaks, someone could make test tickets without paying. Existing tickets and payouts stay safe.</li><li>If the server is off, your own wallet pays the gas for a payout and becomes visible.</li></ul>`,
       `<p>Ini pemeriksaan kami sendiri per 24 Desember 2026, ditambah jalur bayar ZEC besoknya. Belum ada pihak luar yang mengaudit kontraknya, dan pemeriksaan apa pun nggak bisa menjamin kode bebas celah.</p>
-       <h3>Yang dilakukan</h3><ul><li>Baca semua kontrak dan server kami baris per baris, lalu bikin serangan buat tiap bagian.</li><li>${total} tes otomatis, semuanya lulus. Termasuk masukan acak, rangkaian acak panjang yang mengecek kontrak selalu sanggup bayar, dan bukti zero-knowledge asli.</li><li>Merusak kodenya dengan sengaja lewat 261 cara, satu baris demi satu baris. Tesnya menangkap 252. Sembilan sisanya hasilnya sama persis dengan kode asli.</li><li>Menjalankan pemindai Slither. Dua peringatan tingginya soal panggilan ke kontrak harga waktu mulai dan selesai. Semua fungsi yang memindahkan uang pakai satu kunci yang sama, jadi panggilan balik ditolak.</li></ul>
+       <h3>Yang dilakukan</h3><ul><li>Baca semua kontrak dan server kami baris per baris, lalu bikin serangan buat tiap bagian.</li><li>${total} tes otomatis buat kontrak situs ditambah 36 tes buat ZecProofDesk dan SPV Zcash (total 116 tes Foundry, semuanya lulus), plus 19 tes unit web. Termasuk masukan acak, rangkaian acak panjang yang mengecek kontrak selalu sanggup bayar, bukti zero-knowledge asli, serta kepala blok dan transaksi privat Zcash Testnet asli.</li><li>Merusak kontrak situs dengan sengaja lewat 261 cara, satu baris demi satu baris (252 tertangkap, 9 setara), ditambah 19 dari 19 mutasi tertangkap di ZecProofDesk.</li><li>Menjalankan pemindai Slither. Dua peringatan tingginya soal panggilan ke kontrak harga waktu mulai dan selesai. Semua fungsi yang memindahkan uang pakai satu kunci yang sama, jadi panggilan balik ditolak.</li></ul>
        <h3>Ketemu dan diperbaiki</h3><table><tr><th>Temuan</th><th>Tingkat</th><th>Perbaikan</th></tr>
        <tr><td>Siapa pun bisa mengubah kelebihan bayar jadi tiket tambahan di rombongan berikutnya</td><td>Sedang</td><td>Satu pesanan jadi tiket sekali saja</td></tr>
        <tr><td>Pemegang tiket kehilangan ganti rugi kalau harga nggak datang dalam tiga hari</td><td>Desain</td><td>Tujuh hari, terbuka buat siapa pun</td></tr>

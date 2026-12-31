@@ -386,7 +386,7 @@ async function readOrder(commitments: bigint[]) {
 async function ticket(body: Record<string, unknown>) {
   if (!desk) throw new Refused("Off", 503);
   const commitments = list(body.commitments, 10).map(number);
-  if (![1, 5, 10].includes(commitments.length)) throw new Refused("BadRequest");
+  if (![1, 5, 10].includes(commitments.length) || commitments.some((c) => !c || c >= FIELD)) throw new Refused("BadRequest");
   const { order, salt, price, read, used, address } = await readOrder(commitments);
   if (used) return { state: "ticket" };
   const [seen, height] = await Promise.all([payments(address), tip()]).catch((e) => {
@@ -486,12 +486,12 @@ async function finish(body: Record<string, unknown>) {
 
 const JOBS = { ticket, claim, finish, demo };
 const reply = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 
 // Rem kasar per alamat internet, hanya di ingatan. Batas sebenarnya adalah saldo tBNB server yang kecil.
 const hits = new Map<string, { n: number; until: number }>();
 function tooMany(request: Request) {
-  const who = request.headers.get("x-real-ip") ?? "?";
+  const who = request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "?";
   const now = Date.now();
   if (hits.size > 5000) hits.clear();
   const h = hits.get(who);
