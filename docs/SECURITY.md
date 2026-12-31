@@ -9,7 +9,7 @@ This is the team's own review. **No outside firm has audited these contracts.** 
 | Check | Result |
 |---|---|
 | Line-by-line reading, then an attack written for each part | Contracts: 1 vulnerability and 2 design weaknesses. Server and web app: 8 problems. All fixed, see below |
-| Foundry tests | 113 of 113 pass. 80 cover the deployed contracts, including 2 fuzz tests (512 runs each) and 2 invariants (128 runs of 100 calls each) |
+| Foundry tests | 116 of 116 pass across 13 suites. 80 cover the deployed site contracts (including 2 fuzz tests at 512 runs each and 2 invariants at 128 runs of 100 calls each) and 36 cover `ZecProofDesk` and Zcash SPV verification (including 3 fuzz tests at 512 runs each and 3 tests against a real shielded payment) |
 | Real zero-knowledge proofs in the claim tests | Generated with the official Semaphore 4.13 files, not mocked |
 | Slither 0.11 | No new problem. The warnings are explained below |
 | Mutation test: break one line, see if a test fails | 252 of 261 broken versions caught. The other 9 behave the same as the original |

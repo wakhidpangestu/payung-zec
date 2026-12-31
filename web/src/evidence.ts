@@ -5,7 +5,7 @@ import {
   type Hex, type PublicClient,
 } from "viem";
 import { bscTestnet } from "viem/chains";
-import { deployment, SCAN, short, type Address } from "./deployment.ts";
+import { deployment, proofDeployment, SCAN, short, type Address } from "./deployment.ts";
 import { depositAddress, zatsToZec, zcashTx } from "./zec.ts";
 import { getZcashTx, paidTo } from "./zcash-tx.ts";
 
@@ -13,13 +13,19 @@ const ABI = parseAbi([
   "struct Order { uint256[] commitments; uint256 maxPremium; uint64 expiresAt; address refundKey; }",
   "struct Batch { uint8 state; uint64 openedAt; uint64 saleEndsAt; uint64 claimEndsAt; uint32 maxTickets; uint32 tickets; uint32 claimed; uint256 groupId; uint256 premium; uint256 startPrice; uint256 endPrice; uint256 payout; }",
   "struct SemaphoreProof { uint256 merkleTreeDepth; uint256 merkleTreeRoot; uint256 nullifier; uint256 message; uint256 scope; uint256[8] points; }",
+  "struct ZcashProof { bytes blockHeader; uint256 txIndex; bytes32[] merklePath; bytes txHeader; bytes32 prevoutsDigest; bytes32 sequenceDigest; bytes outputs; bytes transparentTail; bytes rest; }",
   "event TicketsSold(uint256 indexed id, uint256 count)",
   "event BatchSettled(uint256 indexed id, uint256 endPrice, uint256 payout)",
   "event TicketClaimed(uint256 indexed id, uint256 nullifier, address to, uint256 amount)",
   "event PaidWithZec(uint256 indexed id, bytes32 indexed order, bytes32 indexed zcashTx, uint64 zats)",
+  "event PaidWithZecProof(uint256 indexed id, bytes32 indexed order, bytes32 indexed zcashTx, uint256 zats, bool shielded)",
   "function claim(uint256 id, address to, address relayer, uint256 fee, SemaphoreProof proof)",
   "function buyWithZec(Order order, bytes32 zcashTx, uint64 zats, bytes signature) returns (uint256 id)",
+  "function buyWithZecProof(Order order, ZcashProof proof) returns (uint256 id)",
   "function depositHash(Order order) view returns (bytes20)",
+  "function tipHeight() view returns (uint256)",
+  "function canonical(uint256 height) view returns (bytes32)",
+  "function confirmations(bytes32 blockHash) view returns (uint256)",
   "function getBatch(uint256 id) view returns (Batch)",
   "function payoutFor(uint256 startPrice, uint256 endPrice) pure returns (uint256)",
   "function ticketUsed(uint256 id, uint256 nullifier) view returns (bool)",
@@ -41,9 +47,11 @@ export interface Check {
 }
 
 const d = deployment!;
+const pd = proofDeployment;
 const pool = { address: d.contracts.PayungPool.address, abi: ABI } as const;
 const desk = d.contracts.ZecDesk?.address;
-const urls = d.rpc ? [d.rpc] : ["https://bsc-testnet-rpc.publicnode.com", "https://bsc-testnet.drpc.org", "https://data-seed-prebsc-1-s1.bnbchain.org:8545"];
+const proofDesk = pd?.contracts.ZecProofDesk.address;
+const urls = d.rpc ? [d.rpc] : ["https://bsc-testnet-rpc.publicnode.com", "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org"];
 const nodes = urls.map((u) => createPublicClient({ chain: bscTestnet, transport: http(u, { timeout: 12_000, retryCount: 1 }) }));
 
 /** Node publik kadang lupa transaksi lama, jadi yang gagal dicoba ke node berikutnya. Penolakan kontrak bukan kegagalan. */
@@ -65,7 +73,7 @@ const revertName = (e: unknown) => {
 const receipt = (hash: Hex) => ask((n) => n.getTransactionReceipt({ hash }));
 const input = async (hash: Hex) => (await ask((n) => n.getTransaction({ hash }))).input;
 /** Kejadian hanya dihitung kalau keluar dari kontrak kita dan transaksinya berhasil. */
-async function events<const N extends "TicketsSold" | "BatchSettled" | "TicketClaimed" | "PaidWithZec">(hash: Hex, eventName: N, from: Address) {
+async function events<const N extends "TicketsSold" | "BatchSettled" | "TicketClaimed" | "PaidWithZec" | "PaidWithZecProof">(hash: Hex, eventName: N, from: Address) {
   const r = await receipt(hash);
   if (r.status !== "success") return [];
   return parseEventLogs({ abi: ABI, eventName, logs: r.logs.filter((l) => getAddress(l.address) === getAddress(from)) });
@@ -196,6 +204,81 @@ export const zecChecks: Check[] = ((d.round.zec ?? []) as ZecRound[]).flatMap((r
   { title: ["That ticket paid out", "Tiket itu cair"], run: () => checkZecPayout(r) },
 ]);
 
+/** Pemeriksaan meja SPV tanpa server (ZecProofDesk + ZcashHeaderChain) di BSC Testnet. */
+export const proofChecks: Check[] = !pd ? [] : [
+  {
+    title: ["Trustless ZEC verifier source matches", "Kode pemeriksa ZEC tanpa server cocok"],
+    run: async () => {
+      const list = Object.entries(pd.contracts) as [string, { address: Address }][];
+      const found = await Promise.all(list.map(async ([, c]) => {
+        const r = await fetch(`https://sourcify.dev/server/v2/contract/97/${c.address}`, { signal: AbortSignal.timeout(15_000) });
+        if (!r.ok && r.status !== 404) throw new Error(`Sourcify ${r.status}`);
+        return ((await r.json()) as { match?: string }).match === "exact_match";
+      }));
+      const n = found.filter(Boolean).length;
+      return {
+        ok: n === list.length,
+        text: [
+          `Sourcify reports an exact match for ${n} of ${list.length} SPV contracts (ZcashHeaderChain, ZecProofDesk and its PayungPool).`,
+          `Sourcify melaporkan cocok persis buat ${n} dari ${list.length} kontrak SPV (ZcashHeaderChain, ZecProofDesk, dan PayungPool-nya).`,
+        ],
+        links: list.map(([name, c]) => ({ name: same(name), url: `https://repo.sourcify.dev/97/${c.address}` })),
+      };
+    },
+  },
+  {
+    title: ["Zcash block headers verified on BNB Chain", "Kepala blok Zcash diperiksa di BNB Chain"],
+    run: async () => {
+      const headerChain = { address: pd.contracts.ZcashHeaderChain.address, abi: ABI } as const;
+      const targetBlock = BigInt(pd.round.zcashBlock);
+      const [tip, blockHash] = await Promise.all([
+        ask((n) => n.readContract({ ...headerChain, functionName: "tipHeight" })),
+        ask((n) => n.readContract({ ...headerChain, functionName: "canonical", args: [targetBlock] })),
+      ]);
+      const confs = blockHash !== "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ? await ask((n) => n.readContract({ ...headerChain, functionName: "confirmations", args: [blockHash] }))
+        : 0n;
+      const headersTx = pd.headers[0]?.tx;
+      return {
+        ok: confs >= 6n && tip >= targetBlock + 5n,
+        text: [
+          `ZcashHeaderChain reached height ${tip} from checkpoint ${pd.checkpoint}. Zcash block ${pd.round.zcashBlock} has ${confs} on-chain Equihash confirmations (6 required).`,
+          `ZcashHeaderChain mencapai tinggi ${tip} dari titik awal ${pd.checkpoint}. Blok Zcash ${pd.round.zcashBlock} punya ${confs} konfirmasi Equihash di kontrak (minimal 6).`,
+        ],
+        links: [
+          ...(headersTx ? [txLink(["18 headers tx", "Transaksi 18 header"], headersTx)] : []),
+          { name: same("ZcashHeaderChain"), url: `${SCAN}/address/${pd.contracts.ZcashHeaderChain.address}` },
+        ],
+      };
+    },
+  },
+  {
+    title: ["Shielded ZEC payment proved without a server", "Pembayaran ZEC privat terbukti tanpa server"],
+    run: async () => {
+      const proofPool = pd.contracts.PayungPool.address;
+      const [checked, [done], [paid]] = await Promise.all([
+        checkZec(pd.round.buy),
+        events(pd.round.finish, "BatchSettled", proofPool),
+        events(pd.round.claim, "TicketClaimed", proofPool),
+      ]);
+      const claimOk = Boolean(done && paid) && paid!.args.amount === done!.args.payout && getAddress(paid!.args.to) === getAddress(pd.round.to);
+      return {
+        ok: checked.ok && claimOk,
+        text: checked.ok && claimOk
+          ? [
+              `ZecProofDesk verified shielded tx ${short(pd.round.zcashTx)} directly from Zcash block ${pd.round.zcashBlock} with no server signature, issued the ticket, and paid $${money(paid!.args.amount)} to ${short(paid!.args.to)}.`,
+              `ZecProofDesk memeriksa transaksi privat ${short(pd.round.zcashTx)} langsung dari blok Zcash ${pd.round.zcashBlock} tanpa tanda tangan server, membuat tiketnya, lalu mencairkan $${money(paid!.args.amount)} ke ${short(paid!.args.to)}.`,
+            ]
+          : checked.text,
+        links: [
+          ...(checked.links ?? []),
+          txLink(["SPV payout", "Pencairan SPV"], pd.round.claim),
+        ],
+      };
+    },
+  },
+];
+
 /** Pencairan sengaja tidak menyebut pembelian. Di sini tetap pasti, karena rombongannya cuma berisi satu tiket. */
 async function checkZecPayout(r: ZecRound): Promise<Finding> {
   const [[sold], [done], [paid]] = await Promise.all([
@@ -217,17 +300,23 @@ async function checkZecPayout(r: ZecRound): Promise<Finding> {
   };
 }
 
-/** Cocokkan satu pembelian di BSC Testnet dengan pembayarannya di Zcash Testnet. */
+/** Cocokkan satu pembelian di BSC Testnet dengan pembayarannya di Zcash Testnet (ZecDesk atau ZecProofDesk). */
 export async function checkZec(hash: string): Promise<Finding> {
   if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) return { ok: false, text: ["That is not a transaction number. It starts with 0x and has 64 more characters.", "Itu bukan nomor transaksi. Harusnya diawali 0x dan diikuti 64 karakter."] };
-  if (!desk) return { ok: false, text: ["ZEC payments are not installed here.", "Pembayaran ZEC belum terpasang di sini."] };
-  const paid = await events(hash as Hex, "PaidWithZec", desk).catch(() => null);
-  if (!paid) return { ok: false, text: ["BSC Testnet does not know this transaction.", "BSC Testnet nggak mengenal transaksi ini."] };
-  if (!paid[0]) return { ok: false, text: ["This transaction did not buy a ticket with ZEC.", "Transaksi ini bukan pembelian tiket pakai ZEC."], links: [txLink(["Open it", "Buka"], hash)] };
-  const { zcashTx: zcash, zats, id } = paid[0].args;
+  if (!desk && !proofDesk) return { ok: false, text: ["ZEC payments are not installed here.", "Pembayaran ZEC belum terpasang di sini."] };
+  const [paidServer, paidProof] = await Promise.all([
+    desk ? events(hash as Hex, "PaidWithZec", desk).catch(() => null) : Promise.resolve([]),
+    proofDesk ? events(hash as Hex, "PaidWithZecProof", proofDesk).catch(() => null) : Promise.resolve([]),
+  ]);
+  if (paidServer === null && paidProof === null) return { ok: false, text: ["BSC Testnet does not know this transaction.", "BSC Testnet nggak mengenal transaksi ini."] };
+  const viaProof = Boolean(paidProof?.[0]);
+  const event = viaProof ? paidProof![0]! : paidServer?.[0];
+  if (!event) return { ok: false, text: ["This transaction did not buy a ticket with ZEC.", "Transaksi ini bukan pembelian tiket pakai ZEC."], links: [txLink(["Open it", "Buka"], hash)] };
+  const targetDesk = viaProof ? proofDesk! : desk!;
+  const { zcashTx: zcash, zats, id } = event.args;
   const call = decodeFunctionData({ abi: ABI, data: await input(hash as Hex) });
-  if (call.functionName !== "buyWithZec") throw new Error("isi transaksi tidak dikenal");
-  const deposit = await ask((n) => n.readContract({ address: desk, abi: ABI, functionName: "depositHash", args: [call.args[0]] }));
+  if (call.functionName !== "buyWithZec" && call.functionName !== "buyWithZecProof") throw new Error("isi transaksi tidak dikenal");
+  const deposit = await ask((n) => n.readContract({ address: targetDesk, abi: ABI, functionName: "depositHash", args: [call.args[0]] }));
   const tx = await getZcashTx(zcash);
   const got = paidTo(tx, deposit);
   const address = depositAddress(deposit);
@@ -235,11 +324,17 @@ export async function checkZec(hash: string): Promise<Finding> {
   if (!tx.height || got < zats || !got)
     return { ok: false, links, text: [`The contract counted ${zatsToZec(zats)} test ZEC, but Zcash Testnet shows ${zatsToZec(got)} at ${short(address)}.`, `Kontrak mencatat ${zatsToZec(zats)} ZEC mainan, tapi di Zcash Testnet ${short(address)} cuma menerima ${zatsToZec(got)}.`] };
   const hidden = tx.shielded;
+  const modeNote = viaProof
+    ? [
+        "Verified directly on-chain by ZecProofDesk without a server signature.",
+        "Diperiksa langsung di kontrak oleh ZecProofDesk tanpa tanda tangan server.",
+      ]
+    : ["", ""];
   return {
     ok: true, links,
     text: [
-      `${zatsToZec(got)} test ZEC reached ${short(address)}, the address the contract made for this order, in Zcash block ${tx.height}. It became tickets in batch ${id}. ${hidden ? "The money came from a shielded balance, so no sender address is shown." : "It did not come from a shielded balance, so its source is visible."}`,
-      `${zatsToZec(got)} ZEC mainan sampai di ${short(address)}, alamat yang dibuat kontrak khusus buat pesanan ini, di blok Zcash ${tx.height}. Jadi tiket di rombongan ${id}. ${hidden ? "Uangnya keluar dari saldo privat, jadi alamat pengirimnya nggak kelihatan." : "Uangnya bukan dari saldo privat, jadi asalnya kelihatan."}`,
+      `${zatsToZec(got)} test ZEC reached ${short(address)}, the address the contract made for this order, in Zcash block ${tx.height}. It became tickets in batch ${id}. ${hidden ? "The money came from a shielded balance, so no sender address is shown." : "It did not come from a shielded balance, so its source is visible."}${modeNote[0] ? ` ${modeNote[0]}` : ""}`,
+      `${zatsToZec(got)} ZEC mainan sampai di ${short(address)}, alamat yang dibuat kontrak khusus buat pesanan ini, di blok Zcash ${tx.height}. Jadi tiket di rombongan ${id}. ${hidden ? "Uangnya keluar dari saldo privat, jadi alamat pengirimnya nggak kelihatan." : "Uangnya bukan dari saldo privat, jadi asalnya kelihatan."}${modeNote[1] ? ` ${modeNote[1]}` : ""}`,
     ],
   };
 }

@@ -1,11 +1,11 @@
 // Halaman bukti (/proof): tiap baris diperiksa langsung dari browser pembaca.
-import { checks, checkZec, zecChecks, type Check, type Finding } from "./evidence.ts";
+import { checks, checkZec, proofChecks, zecChecks, type Check, type Finding } from "./evidence.ts";
 import { $, el, lang, render, say } from "./ui.ts";
 
 const REPO = "https://github.com/wakhidpangestu/payung-zec";
 type Row = Check & { state: "idle" | "busy" | "done" | "down"; found?: Finding };
 const rows: Row[] = [
-  ...[...zecChecks, ...checks].map((c): Row => ({ ...c, state: "idle" })),
+  ...[...proofChecks, ...zecChecks, ...checks].map((c): Row => ({ ...c, state: "idle" })),
 ];
 
 const out = (url: string, name: string) => el("a", { className: "tx", href: url, target: "_blank", rel: "noopener noreferrer" }, name);
@@ -117,7 +117,7 @@ export function showProof() {
         el("ul", { className: "gaps" },
           el("li", {}, say("Privacy in a crowd. We ran both rounds ourselves, and the ZEC round had a single ticket. They show that the contract works, not that strangers were hidden.", "Privasi di tengah orang banyak. Dua putaran ini kami jalankan sendiri, dan putaran ZEC cuma berisi satu tiket. Itu menunjukkan kontraknya jalan, bukan bahwa orang lain sudah tersembunyi.")),
           el("li", {}, say("Real money. The dollars, the ZEC and the price are pretend.", "Uang asli. Dolar, ZEC, dan harganya mainan.")),
-          el("li", {}, say("Payment without trust. Today our server tells the contract that ZEC arrived. A contract that checks Zcash blocks itself is written and tested, but not installed.", "Pembayaran tanpa percaya siapa pun. Sekarang server kami yang memberi tahu kontrak kalau ZEC sudah masuk. Kontrak yang memeriksa blok Zcash sendiri sudah ditulis dan dites, tapi belum dipasang.")))));
+          el("li", {}, say("Payment without trust on the live site. Today the site uses ZecDesk, where our server confirms ZEC payments. ZecProofDesk (verified above) is deployed on BSC Testnet and already proved a real shielded payment on-chain without a server, but the site does not route to it yet because relaying every Zcash block header requires a dedicated relayer.", "Pembayaran tanpa percaya server di situs ini. Sekarang situs ini memakai ZecDesk, tempat server kami melaporkan pembayaran ZEC. ZecProofDesk (diverifikasi di atas) sudah terpasang di BSC Testnet dan sudah membuktikan pembayaran privat sungguhan di kontrak tanpa server, tapi situs ini belum memakainya karena pengiriman semua kepala blok Zcash butuh layanan relayer khusus.")))));
   });
   void run();
 }

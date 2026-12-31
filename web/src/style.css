@@ -281,5 +281,6 @@ footer{padding-block:40px 70px;display:flex;flex-wrap:wrap;gap:10px 40px;justify
 @media(max-width:380px){#pay-note{min-height:3lh}}
 @media(max-height:660px) and (max-width:760px){.hero{padding-top:66px}.panel{padding-block:10px}.panel .range{height:38px}.figures dd{font-size:28px}}
 @media(max-width:380px){#facts dd{flex:none;font-size:18px}.tile{gap:7px;padding:8px 6px 8px 8px}.tile b{font-size:13px}.tile .mk{width:34px;height:34px;border-radius:11px}}
-@media(max-width:380px){.brand{font-size:0;gap:0}.dock .seg button{padding-inline:12px}}
+@media(max-width:420px){.dock .seg button{padding-inline:11px;font-size:14px}.dock .pill{padding-inline:14px;font-size:14px}}
+@media(max-width:380px){.brand{font-size:0;gap:0}.dock .seg button{padding-inline:10px}}
 @media(max-width:340px){.numbers dd{font-size:23px}.numbers dt{font-size:15px}.dock .seg button{padding-inline:8px}.dock .pill{padding-inline:13px}.seg button{padding-inline:11px}.tiles{grid-template-columns:1fr}}

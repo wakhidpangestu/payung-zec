@@ -1,11 +1,11 @@
 // Cek semua bukti dari terminal, tanpa dompet: npm run check
 // Cek satu pembayaran ZEC: npm run check -- 0x<nomor transaksi BSC Testnet>
-import { checks, checkZec, zecChecks, type Finding } from "../src/evidence.ts";
+import { checks, checkZec, proofChecks, zecChecks, type Finding } from "../src/evidence.ts";
 
 const hash = process.argv[2];
 const jobs = hash
   ? [{ title: "ZEC payment", run: () => checkZec(hash) }]
-  : [...zecChecks, ...checks].map((c) => ({ title: c.title[0], run: c.run }));
+  : [...proofChecks, ...zecChecks, ...checks].map((c) => ({ title: c.title[0], run: c.run }));
 
 let bad = 0;
 for (const { title, run } of jobs) {

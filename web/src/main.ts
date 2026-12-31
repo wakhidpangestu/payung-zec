@@ -186,10 +186,10 @@ render(() => {
 
 // ---------------------------------------------------------------- gulir dan navigasi
 
-const DOCK = ["/", "/app", "/docs"];
+const DOCK = ["/", "/app", "/proof", "/docs"];
 const dock = segmented(
   $("dock"),
-  () => [say("Umbrella", "Payung"), say("Ticket", "Tiket"), say("Docs", "Dokumen")],
+  () => [say("Umbrella", "Payung"), say("Ticket", "Tiket"), say("Proof", "Bukti"), say("Docs", "Dokumen")],
   (i) => go(DOCK[i]!),
 );
 const sections = [...document.querySelectorAll<HTMLElement>("[data-scene]")];
@@ -236,7 +236,7 @@ for (const s of document.querySelectorAll(".seen .wrap, .storm .wrap, .onchain .
 
 startRouter(async (next, part) => {
   view = next;
-  dock.show(next === "app" ? 1 : next === "docs" || next === "proof" ? 2 : 0);
+  dock.show(next === "app" ? 1 : next === "proof" ? 2 : next === "docs" ? 3 : 0);
   app.show(next === "app");
   if (next === "docs") (await import("./docs.ts")).showDocs(part);
   if (next === "proof") (await import("./proof.ts")).showProof();

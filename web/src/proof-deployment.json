@@ -1,0 +1,44 @@
+{
+  "chainId": 97,
+  "contracts": {
+    "ZcashHeaderChain": {
+      "address": "0xcfc8ac7fbea02bd61fa6538682ece6997a58351a",
+      "tx": "0x5bdca9581d70605baa12dc0c88d13355d6ac9e599f75357f45ff99e6e204d4ef",
+      "gas": "7127215"
+    },
+    "ZecProofDesk": {
+      "address": "0x29979da4625604236e99576e2c2a6d9ff65d00ea",
+      "tx": "0xf2e21a2641c181e361442ac49e73c47df0704e3ddfd0c5992b9d0d1dd8a8bb3b",
+      "gas": "6075298"
+    },
+    "PayungPool": {
+      "address": "0xc3a6Ae76B1a8Bf7efE88AFee2D5753880fe5E1EE",
+      "tx": "0xf2e21a2641c181e361442ac49e73c47df0704e3ddfd0c5992b9d0d1dd8a8bb3b"
+    }
+  },
+  "checkpoint": 4784071,
+  "verified": {
+    "ZcashHeaderChain": "exact_match",
+    "ZecProofDesk": "exact_match",
+    "PayungPool": "exact_match"
+  },
+  "headers": [
+    {
+      "tx": "0x5d5c718874d613fe0e110f666c83dbeaaa137f636f605e78fdb4e235a707a799",
+      "blocks": 18,
+      "gas": "7496640"
+    }
+  ],
+  "round": {
+    "zcashTx": "e38d7481624dd967099ab76d837de9eba2684b9adb2510b1c3e136d76debcbf4",
+    "zcashBlock": 4784084,
+    "shielded": true,
+    "buy": "0x8a89bd29bd3b953261f099cbab54115ae55fb1adf10abb7a20ce89037ec87ddd",
+    "gas": "662302",
+    "batch": 1,
+    "finish": "0x71b7ffc492743b1900108126c165a2907f608d35c414fefb782b1280a774270c",
+    "claim": "0x8cf75ebdbb8c8d0d50f12fe220c71aa7c6a5478d054259986d03cac7c622ab70",
+    "to": "0xf1A0Cf2fCC0Ab18dDeB22116781628E032277876",
+    "payout": "9.469074448716188384"
+  }
+}
