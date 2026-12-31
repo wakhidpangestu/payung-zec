@@ -30,8 +30,8 @@ const proofRound = () => {
   ].join("");
   return `<h3>${say("Trustless Zcash SPV verifier (deployed on BSC Testnet)", "Pemeriksa SPV Zcash tanpa server (terpasang di BSC Testnet)")}</h3>
     <p>${say(
-      "ZecProofDesk removes server trust by checking Zcash Equihash block headers and transaction Merkle proofs directly in Solidity. It is deployed, verified on Sourcify, and proved a real shielded payment end-to-end. The live site still routes through ZecDesk until a continuous header relayer is funded.",
-      "ZecProofDesk menghilangkan kepercayaan ke server dengan memeriksa kepala blok Equihash Zcash dan bukti Merkle transaksi langsung di Solidity. Kontraknya sudah terpasang, terverifikasi di Sourcify, dan sudah membuktikan pembayaran privat sungguhan sampai cair. Situs ini masih memakai ZecDesk sampai ada relayer kepala blok yang berjalan terus."
+      "ZecProofDesk removes server trust by checking Zcash Equihash block headers and transaction Merkle proofs directly in Solidity. It is deployed, verified on Sourcify and BscScan Testnet, and proved a real shielded payment end-to-end. The live site still routes through ZecDesk until a continuous header relayer is funded.",
+      "ZecProofDesk menghilangkan kepercayaan ke server dengan memeriksa kepala blok Equihash Zcash dan bukti Merkle transaksi langsung di Solidity. Kontraknya sudah terpasang, terverifikasi di Sourcify dan BscScan Testnet, dan sudah membuktikan pembayaran privat sungguhan sampai cair. Situs ini masih memakai ZecDesk sampai ada relayer kepala blok yang berjalan terus."
     )}</p>
     <table class="wide-table">${rows}</table><ul>${list}</ul>`;
 };
