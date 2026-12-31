@@ -51,8 +51,8 @@ const pd = proofDeployment;
 const pool = { address: d.contracts.PayungPool.address, abi: ABI } as const;
 const desk = d.contracts.ZecDesk?.address;
 const proofDesk = pd?.contracts.ZecProofDesk.address;
-const urls = d.rpc ? [d.rpc] : ["https://bsc-testnet-rpc.publicnode.com", "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org"];
-const nodes = urls.map((u) => createPublicClient({ chain: bscTestnet, transport: http(u, { timeout: 12_000, retryCount: 1 }) }));
+const urls = d.rpc ? [d.rpc] : ["https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org", "https://bsc-testnet-rpc.publicnode.com"];
+const nodes = urls.map((u) => createPublicClient({ chain: bscTestnet, batch: { multicall: true }, transport: http(u, { timeout: 12_000, retryCount: 1 }) }));
 
 /** Node publik kadang lupa transaksi lama, jadi yang gagal dicoba ke node berikutnya. Penolakan kontrak bukan kegagalan. */
 async function ask<T>(run: (node: PublicClient) => Promise<T>): Promise<T> {

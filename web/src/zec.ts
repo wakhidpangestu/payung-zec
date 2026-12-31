@@ -18,6 +18,19 @@ export const zatsToZec = (zats: bigint) => `${zats / 100_000_000n}.${String(zats
 
 export const isTestAddress = (address: string) => /^(utest1|ztestsapling1)[0-9a-z]+$/.test(address);
 
+/**
+ * ZIP-321 payment URI for Zcash wallets and QR codes.
+ * Note: Payung's deposit address is a deterministic P2SH t2... script binding `orderSalt` on-chain,
+ * so `message` carries a human-readable reference rather than an on-chain shielded memo.
+ */
+export function zcashPaymentUri(to: string, amount: string, opts?: { label?: string; message?: string }): string {
+  const params = new URLSearchParams();
+  params.set("amount", amount);
+  if (opts?.label) params.set("label", opts.label);
+  if (opts?.message) params.set("message", opts.message);
+  return `zcash:${to}?${params.toString().replace(/\+/g, "%20")}`;
+}
+
 /** Bagian Zcash Wallet Adapter yang dipakai buat membayar. */
 type Payer = {
   getAccounts(): Promise<{ shielded: string } | null>;
@@ -39,4 +52,5 @@ export async function sendTest(noir: Payer, to: string, amount: string): Promise
 }
 
 export const zcashTx = (id: string) => `https://testnet.zcashexplorer.app/transactions/${id}`;
+export const NOIR_INSTALL_URL = "https://chromewebstore.google.com/detail/noir-wallet/mfoghjbpfanobmnoemoepenjjcmfpmdn";
 export const TAZ_FAUCETS = ["https://jacknrose.co.uk/faucet-taz"] as const;
