@@ -6,7 +6,31 @@ Payung connects shielded Zcash payments to BNB Chain smart contracts without exp
 
 Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype running on BSC Testnet and Zcash Testnet with test funds and a simulated price feed, and no outside firm has audited it.
 
-**Watch:** [pitch, 2:42](https://youtu.be/ZPVyGJHTf3I) · [demo of one full round on the live site, 1:55](https://youtu.be/y-gSUEriKuw)
+## 10-Second Judge Guide
+
+| Resource | Link | What to check in 10 seconds |
+|---|---|---|
+| **Live App (Zero-Wallet Judge Tour + Live Testnet)** | [payung-zec.vercel.app/app](https://payung-zec.vercel.app/app) | Interactive 3-step **Judge Tour (No Wallet Needed)** at the top of `/app` replays real Zcash + BSC Testnet txs live with zero wallet or tBNB, alongside full Live Testnet and Practice modes |
+| **No-Wallet Trustless SPV Verifier** | [payung-zec.vercel.app/proof](https://payung-zec.vercel.app/proof) | Live `ZcashHeaderChain` tip inspector, interactive Equihash(200,9) + EIP-152 `BLAKE2F` & `fromShieldedPool(NO_INPUTS)` verifier, and 12/12 automated on-chain checks |
+| **Pitch Video (2:42)** | [youtu.be/ZPVyGJHTf3I](https://youtu.be/ZPVyGJHTf3I) | Problem statement, shielded ZEC-to-BNB privacy architecture, and protocol overview |
+| **Demo Video (1:55)** | [youtu.be/y-gSUEriKuw](https://youtu.be/y-gSUEriKuw) | Full end-to-end round on the live site: shielded ZEC payment, batch settlement, and fresh-address ZK payout |
+
+### 3-Step Plain-English Flow
+
+1. **Shielded ZEC Pay (ZIP-321 / NoirWallet):** The browser generates Semaphore ticket commitments and derives a deterministic per-order Zcash P2SH deposit address (`t2...`) directly from `depositHash(order)` on BNB Chain. The buyer pays from a shielded balance (`utest1...`) via NoirWallet or any ZIP-321 wallet without revealing a sender address.
+2. **On-Chain Equihash(200,9) SPV Proof:** `ZcashHeaderChain` checks 1,487-byte Zcash block headers on BNB Chain using the EIP-152 `BLAKE2F` precompile, and `ZecProofDesk.checkPayment()` verifies 6-block depth, Merkle inclusion, `depositHash(order)` outputs, and `fromShieldedPool(NO_INPUTS)` directly in Solidity with zero server signature.
+3. **Semaphore ZK Private Claim:** After the 7-day term (2 minutes on testnet), the buyer builds a browser Groth16 Semaphore proof and claims up to $30 per $100 ticket to a brand-new BNB Chain address with zero on-chain link back to the purchase.
+
+### Architecture & Trust Boundaries
+
+| Dimension | `ZecProofDesk` (Trustless SPV) | `ZecDesk` (Live Demo Watcher) |
+|---|---|---|
+| **Verification path** | Pure Solidity: `ZcashHeaderChain` verifies 1,487-byte Equihash(200,9) headers via EIP-152 `BLAKE2F` (`0x09`); `ZecProofDesk` verifies Merkle root, `depositHash(order)`, and `ZcashTx.fromShieldedPool(NO_INPUTS)` | `web/api/relay.ts` polls a public Zcash Testnet lightwalletd node and signs `paymentDigest(orderSalt, zcashTx, zats)` for `ZecDesk.buyWithZec()` |
+| **Confirmations required** | 6 Zcash blocks on `ZcashHeaderChain` | 3 Zcash blocks |
+| **Server key / trust** | Zero server signature (`buyWithZecProof` is permissionless; anyone can relay headers via `web/api/spv-sync.ts` or directly) | Single secp256k1 watcher key in `PAYUNG_SERVER_KEY`; trusted to attest deposits honestly |
+| **What could go wrong** | Assumes an honest `checkpointHeight` starting header, honest Zcash miner PoW consensus (weaker on low-hashrate Zcash Testnet than mainnet), and custody of swept ZEC by `ZecProofDesk`'s separate Zcash key | Compromised watcher key or dishonest Zcash node could attest a fake deposit or stall new ZEC mints, and controls test ZEC swept from `ZecDesk` addresses |
+| **What stays safe** | Locked `PayungPool` reserves (`reserved + owed`), settled batch payouts, existing tickets, and Semaphore ZK claim verification cannot be forged or frozen | Watcher key **cannot** withdraw locked reserves, alter settled payouts, freeze existing tickets, or forge Semaphore claims |
+| **Status on BSC Testnet** | Deployed, `exact_match` on Sourcify & BscScan, real shielded ZEC round verified end-to-end (`e38d7481...` -> `0x8a89bd29...` -> `0x8cf75ebd...`), primary interactive verifier on `/proof` and `/app` | Active low-latency checkout on `/app` (NoirWallet + ZIP-321 QR + walletless 1-ticket demo) while continuous mainnet header relaying awaits dedicated relayer funding (`~413k` gas/header) |
 
 ## The problem, and why ZEC and BNB Chain
 

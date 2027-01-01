@@ -6,11 +6,12 @@ import { closes, dateOf, payout, premium, presets, spot, today, year } from "../
 import { dayOf, prices, rounds, summary, worst } from "../scripts/provider.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec, zcashPaymentUri } from "../src/zec.ts";
 import { encodeQr, qrSvg } from "../src/qr.ts";
-import { reverseHash32 } from "../src/spv.ts";
+import { buildSubmitHeadersCalldata, HEADER_BYTES, NO_INPUTS, parseHeaderMeta, reverseHash32 } from "../src/spv.ts";
+import { buildHeaderSyncPlan, validateConsecutiveHeaders } from "../api/spv-sync.ts";
 import {
   buildZcash, choosePayment, depositAddress as serverAddress, payToKey, pickCoins, publicKey, readHeight, readPayments, tooManyDemos, zcashFee, type Coin,
 } from "../api/relay.ts";
-import { firstMessage, paidTo, parseTx, readRaw } from "../src/zcash-tx.ts";
+import { firstMessage, paidTo, parseTx, readBlockHeight, readRaw } from "../src/zcash-tx.ts";
 import { BackupError, claimMessage, claimScope, keepBest, maybeLeft, pendingZec, pickBatch, readBackup, writeBackup, ZEC_WAIT } from "../src/ticket.ts";
 
 const POOL = "0x00000000000000000000000000000000000000AA";
@@ -309,4 +310,47 @@ test("reverseHash32 flips Zcash internal block hash to explorer byte order", () 
   const explorer = reverseHash32(internal);
   assert.equal(explorer, "201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201");
   assert.equal(`0x${reverseHash32(`0x${explorer}`)}`, internal);
+});
+
+test("readBlockHeight parses BlockID protobuf even when hash field is present", () => {
+  // field 1 (tag 8) = 4784089 (0xd9 0xff 0xa3 0x02), field 2 (tag 18, len 4) = dummy hash
+  const msg = Uint8Array.from([8, 0xd9, 0xff, 0xa3, 0x02, 18, 4, 1, 2, 3, 4]);
+  assert.equal(readBlockHeight(msg), 4784089);
+  const hashFirst = Uint8Array.from([18, 4, 1, 2, 3, 4, 8, 0xd9, 0xff, 0xa3, 0x02]);
+  assert.equal(readBlockHeight(hashFirst), 4784089);
+  assert.throws(() => readBlockHeight(Uint8Array.from([18, 2, 1, 2])));
+});
+
+test("SPV header parsing, submit calldata encoding, and sync plan helpers", () => {
+  // Build a synthetic 1487-byte header: version=5, prevHash=0x11*32, merkle=0x22*32, time=1700000000, bits=0x1f07ffff
+  const buf = new Uint8Array(HEADER_BYTES);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, 5, true);
+  buf.fill(0x11, 4, 36);
+  buf.fill(0x22, 36, 68);
+  view.setUint32(100, 1700000000, true);
+  view.setUint32(104, 0x1f07ffff, true);
+  const headerHex = `0x${Buffer.from(buf).toString("hex")}` as const;
+
+  const meta = parseHeaderMeta(headerHex);
+  assert.equal(meta.version, 5);
+  assert.equal(meta.prevHashInternal, `0x${"11".repeat(32)}`);
+  assert.equal(meta.merkleRootInternal, `0x${"22".repeat(32)}`);
+  assert.equal(meta.time, 1700000000);
+  assert.equal(meta.bits, 0x1f07ffff);
+  assert.equal(meta.solutionBytes, 1347);
+
+  const validated = validateConsecutiveHeaders([headerHex], `0x${"11".repeat(32)}`);
+  assert.equal(validated.count, 1);
+  assert.equal(validated.raw, headerHex);
+  assert.throws(() => validateConsecutiveHeaders([headerHex], `0x${"99".repeat(32)}`));
+  assert.throws(() => validateConsecutiveHeaders(["0x1234"]));
+
+  const calldata = buildSubmitHeadersCalldata(validated.raw);
+  assert.ok(calldata.startsWith("0x"));
+  assert.equal(NO_INPUTS, "0xa04b16834dc939ccf632d15dddaa6bcaed253d12068dca169fbd28bc403cf3ba");
+
+  const plan = buildHeaderSyncPlan(4784089, 4784120);
+  assert.deepEqual(plan, { fromHeight: 4784090, toHeight: 4784109, count: 20, blocksBehind: 31 });
+  assert.equal(buildHeaderSyncPlan(4784120, 4784120).count, 0);
 });

@@ -319,15 +319,62 @@ footer{padding-block:40px 70px;display:flex;flex-wrap:wrap;gap:10px 40px;justify
 .spv-result b{font-size:15px}
 .spv-card .facts.small>div{flex-wrap:wrap;gap:4px 16px}
 .spv-card .facts.small dd{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere;text-align:right}
-.compare-wrap{display:grid;gap:14px;overflow-x:auto}
+.compare-wrap{display:grid;gap:14px;overflow-x:auto;max-width:100%}
 .compare-wrap table{min-width:560px}
+
+/* 10-Second Judge Guide (/), Zero-Wallet Judge Tour (/app), and elevated SPV verifier */
+.hero-actions{margin-top:4px}
+.judge-guide{padding-block:clamp(70px,11vh,120px)}
+.judge-guide .head{margin-bottom:clamp(22px,4vh,38px)}
+.guide-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:24px}
+.guide-card{border-radius:26px;padding:clamp(18px,2.5vw,26px);display:grid;gap:12px;align-content:start;justify-items:start}
+.guide-card h3{font-size:21px;line-height:1.18}
+.guide-card p{font-size:15px;line-height:1.5}
+.guide-table-wrap{border-radius:28px;padding:clamp(18px,2.8vw,28px);display:grid;gap:16px}
+.guide-table-wrap .row.between{flex-wrap:wrap;gap:10px 16px}
+
+.judge-tour{border-radius:30px;padding:clamp(18px,3vw,30px);display:grid;gap:18px;margin-bottom:28px}
+.tour-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:18px 28px}
+.tour-intro{display:grid;gap:8px;max-width:62ch}
+.tour-intro h2{font-size:clamp(24px,3vw,36px);line-height:1.1;letter-spacing:-.035em}
+.tour-badges{gap:8px;flex-wrap:wrap}
+.tour-cta{justify-content:flex-start}
+.tour-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tour-tab{display:flex;align-items:center;gap:10px;text-align:left;padding:12px 14px;border-radius:18px;border:1px solid var(--edge);background:rgb(255 255 255/.04);color:var(--soft);font-size:14.5px;font-weight:550;line-height:1.25;transition:background .2s,border-color .2s,color .2s}
+.tour-tab:hover{background:rgb(255 255 255/.08);color:#fff}
+.tour-tab.on{background:#fff;color:#0a0b0d;border-color:#fff}
+.tour-tab.done:not(.on){border-color:rgb(127 224 163/.45);color:#fff}
+.tour-num{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:rgb(255 255 255/.12)}
+.tour-tab.on .tour-num{background:#0a0b0d;color:#fff}
+.tour-tab.done .tour-num{background:rgb(127 224 163/.22);color:var(--good)}
+.tour-tab.on.done .tour-num{background:#0a0b0d;color:var(--good)}
+.tour-panel{display:grid;gap:14px;padding:18px;border-radius:22px;border:1px solid var(--edge);background:rgb(0 0 0/.24)}
+.tour-panel h3{font-size:21px}
+.tour-panel p{max-width:68ch;font-size:15px}
+.tour-panel .facts.small dd{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere;text-align:right}
+.tour-foot{justify-content:space-between;align-items:center}
+
+.spv-primary-section{margin-top:clamp(28px,5vh,48px)}
+.spv-primary .spv-summary{cursor:default}
+.spv-primary .spv-summary::after{display:none}
+.spv-primary .facts.small dd{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere;text-align:right}
+.spv-breakdown-body{display:grid;gap:12px}
+.spv-steps{display:grid;gap:10px;padding:0;margin:0}
+.spv-steps li{display:grid;gap:3px;padding:10px 12px;border-radius:14px;border:1px solid var(--edge);background:rgb(0 0 0/.22);font-size:14px}
+.spv-steps li b{color:#fff;font-size:14.5px}
+.spv-steps li span{color:var(--soft)}
+
 @media(max-width:760px){
   .qr-row{grid-template-columns:minmax(0,1fr);justify-items:start}
   .qr-svg{width:160px;height:160px}
-  .spv-grid{grid-template-columns:minmax(0,1fr)}
-  .spv-card .pill{white-space:normal;text-align:center;padding:10px 18px;line-height:1.25}
+  .spv-grid,.guide-grid,.tour-tabs{grid-template-columns:minmax(0,1fr)}
+  .spv-card .pill,.judge-tour .pill,.judge-guide .pill{white-space:normal;text-align:center;padding:10px 16px;line-height:1.25}
   .ask{flex-wrap:wrap}.ask input{min-width:0;width:100%}
-  .compare-wrap table{min-width:0;font-size:14px}
-  .compare-wrap td,.compare-wrap th{padding:10px 10px 10px 0}
+  .compare-wrap table{min-width:500px;font-size:14px}
+  .compare-wrap td,.compare-wrap th{padding:10px 12px 10px 0}
   .spv-summary{flex-wrap:wrap}
+  .hero .panel{margin-top:12px}
+  .hero-actions .pill{min-height:40px;padding:0 15px;font-size:14px}
+  .tour-panel{padding:14px}
+  .facts.small>div{flex-wrap:wrap;gap:4px 12px}
 }
