@@ -1,6 +1,6 @@
 // Dua cara menjalankan satu tiket: latihan di dalam halaman, atau kontrak asli di BSC Testnet.
-import type { Batch, Phase } from "./chain.ts";
-import { deployment, type Address } from "./deployment.ts";
+import type { Batch, DeskMode, Phase } from "./chain.ts";
+import { deployment, proofDeployment, type Address } from "./deployment.ts";
 import { payout } from "./price.ts";
 import { ask, relay, RelayError } from "./relay.ts";
 import { claimMessage, claimScope, maybeLeft, pickBatch, proofFiles, work, type Network } from "./ticket.ts";
@@ -21,6 +21,8 @@ export interface Paid {
 }
 export interface Driver {
   network: Network;
+  desk?: DeskMode;
+  setDesk?(mode: DeskMode): void;
   buy(commitments: string[], told: Told): Promise<{ batch: number; tx?: string }>;
   status(batch: number): Promise<Status>;
   /** `ratio`: harga akhir dibagi harga awal. */
@@ -90,44 +92,52 @@ export function practiceDriver(): Driver {
 
 // ---------------------------------------------------------------- BSC Testnet
 
-export async function testnetDriver(): Promise<Driver> {
+export async function testnetDriver(initialMode: DeskMode = "zecdesk"): Promise<Driver> {
   const chain = await import("./chain.ts");
-  const pool = deployment!.contracts.PayungPool.address;
+  let mode: DeskMode = initialMode;
+  const poolOf = () => (mode === "spv" && proofDeployment ? proofDeployment.contracts.PayungPool.address : deployment!.contracts.PayungPool.address);
   const signer = () => {
     if (!account) throw new Error("no wallet");
     return { address: account.address, provider: account.from.provider };
   };
   const steps = (told: Told) => (stage: "sign" | "mine") =>
     told(stage === "sign" ? say("Confirm once in your wallet", "Klik Confirm sekali di dompet lu") : say("Sent. Waiting for the network", "Terkirim. Nunggu jaringan"));
-  const unused = async (batch: number, keys: string[]) => maybeLeft(await chain.getBatch(batch), keys);
+  const unused = async (batch: number, keys: string[]) => maybeLeft(await chain.getBatch(batch, mode), keys);
   /** Tiket diambil dari depan, jadi kalau yang terakhir sudah terpakai, semuanya sudah. Cukup satu tanda yang ditanyakan. */
   async function lastUsed(batch: number, keys: string[]) {
-    const { nullifiers } = await work("marks", { keys: keys.slice(-1), scope: String(claimScope(97n, pool, BigInt(batch))) });
-    return chain.isUsed(batch, nullifiers[0]!);
+    const { nullifiers } = await work("marks", { keys: keys.slice(-1), scope: String(claimScope(97n, poolOf(), BigInt(batch))) });
+    return chain.isUsed(batch, nullifiers[0]!, mode);
   }
   const shape = (b: Batch): Status => ({ id: b.id, phase: b.phase, until: b.until, tickets: b.tickets, payout: b.payout });
   return {
     network: "bsc-testnet",
+    get desk() {
+      return mode;
+    },
+    setDesk(next: DeskMode) {
+      mode = next;
+    },
     async buy(commitments, told) {
       told(say("Checking the purchase", "Ngecek pembelian"));
-      return chain.buy(signer(), commitments, steps(told));
+      return chain.buy(signer(), commitments, steps(told), mode);
     },
-    status: async (batch) => shape(await chain.getBatch(batch)),
+    status: async (batch) => shape(await chain.getBatch(batch, mode)),
     async finish(batch, ratio, told) {
       if (relay().on) {
         told(say("Sending the final price", "Ngirim harga akhir"));
-        await ask("finish", { batch, ratio });
+        await ask("finish", { batch, ratio, desk: mode });
         return;
       }
       told(say("Checking the final price", "Ngecek harga akhir"));
-      await chain.finish(signer(), batch, ratio, steps(told));
+      await chain.finish(signer(), batch, ratio, steps(told), mode);
     },
     async collect(batch, keys, to, viaServer, told, paid) {
-      const members = await chain.getMembers(batch);
+      const pool = poolOf();
+      const members = await chain.getMembers(batch, mode);
       let all: { key: string; proof: Awaited<ReturnType<typeof prove>> }[] = [];
       /** Sisihkan yang sudah diambil sebelumnya, dari perangkat lain misalnya. */
       const dropUsed = async () => {
-        const used = await Promise.all(all.map((x) => chain.isUsed(batch, x.proof.nullifier)));
+        const used = await Promise.all(all.map((x) => chain.isUsed(batch, x.proof.nullifier, mode)));
         all.forEach((x, i) => used[i] && paid([x.key], [{ nullifier: x.proof.nullifier }]));
         all = all.filter((_, i) => !used[i]);
       };
@@ -139,7 +149,7 @@ export async function testnetDriver(): Promise<Driver> {
         told(say("Payung's server is sending it", "Server Payung lagi ngirim"));
         // Servernya sudah mengecek tanda tiket. Simpul jaringan tidak ditanya dari sini, supaya ia tidak
         // bisa memasangkan alamat internet yang dulu membeli dengan tanda tiket yang sekarang cair.
-        const send = () => ask<{ tx: string }>("claim", { batch, to, proofs: all.map((x) => x.proof) });
+        const send = () => ask<{ tx: string }>("claim", { batch, to, desk: mode, proofs: all.map((x) => x.proof) });
         const sent = await send().catch(async (e) => {
           if (!(e instanceof RelayError) || e.message !== "TicketAlreadyUsed") throw e;
           if (all.length === 1) {
@@ -155,14 +165,14 @@ export async function testnetDriver(): Promise<Driver> {
       }
       await dropUsed();
       if (!all.length) return;
-      const tx = await chain.claim(signer(), batch, to as Address, all.map((x) => x.proof), steps(told));
+      const tx = await chain.claim(signer(), batch, to as Address, all.map((x) => x.proof), steps(told), mode);
       paid(all.map((x) => x.key), all.map((x) => ({ tx, nullifier: x.proof.nullifier })));
     },
     async find(commitments, keys) {
-      const ids = await chain.findBatches(commitments);
+      const ids = await chain.findBatches(commitments, mode);
       if (ids.length < 2) return ids[0] ?? null;
       const all = await Promise.all(ids.map(async (id) => {
-        const b = await chain.getBatch(id);
+        const b = await chain.getBatch(id, mode);
         return { ...b, left: b.claimed && (await lastUsed(id, keys)) ? 0 : keys.length };
       }));
       return pickBatch(all);

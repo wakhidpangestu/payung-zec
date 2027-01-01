@@ -1,6 +1,7 @@
 import { closes, COVER, dateOf, FLOOR, payout, premium, spot, today } from "./price.ts";
 import { startApp } from "./app.ts";
 import { startAudit } from "./audit.ts";
+import { mountLiveDemo } from "./live-demo.ts";
 import { startOnchain } from "./onchain.ts";
 import { go, startRouter, type ViewName } from "./router.ts";
 import { createScene } from "./scene.ts";
@@ -175,6 +176,8 @@ startStorm((change) => {
 startWalletUi();
 startAudit();
 startOnchain();
+const liveDemo = mountLiveDemo($("live-demo"));
+$("hero-live-demo").addEventListener("click", () => liveDemo.trigger());
 const app = startApp();
 
 render(() => {

@@ -364,11 +364,31 @@ footer{padding-block:40px 70px;display:flex;flex-wrap:wrap;gap:10px 40px;justify
 .spv-steps li b{color:#fff;font-size:14.5px}
 .spv-steps li span{color:var(--soft)}
 
+/* 1-Click Zero-Wallet Live Demo on / and SPV checkout card */
+.live-demo{border-radius:30px;padding:clamp(18px,3vw,30px);display:grid;gap:18px;margin-bottom:24px}
+.live-demo h3{font-size:clamp(21px,2.4vw,28px);line-height:1.15}
+.demo-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.demo-stage{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;border:1px solid var(--edge);background:rgb(255 255 255/.04);color:var(--soft);font-size:14px;font-weight:550;line-height:1.25}
+.demo-stage.on{border-color:#fff;color:#fff;background:rgb(255 255 255/.10)}
+.demo-stage.done{border-color:rgb(127 224 163/.45);color:#fff}
+.demo-stage.done .tour-num{background:rgb(127 224 163/.22);color:var(--good)}
+.demo-batch-box{display:grid;gap:10px;padding:14px 16px;border-radius:20px;border:1px solid var(--edge);background:rgb(0 0 0/.22)}
+.demo-batch-box .row.between{flex-wrap:wrap;gap:8px 14px}
+.demo-batch-box b{font-size:14.5px;color:#fff}
+.demo-dots{max-width:440px}
+.demo-results{display:grid;gap:12px;padding:16px;border-radius:20px;border:1px solid rgb(127 224 163/.32);background:rgb(127 224 163/.06)}
+.demo-results .facts.small>div{flex-wrap:wrap;gap:4px 14px}
+.demo-results .facts.small dd{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere;text-align:right}
+.spv-checkout-card{border-color:rgb(127 224 163/.36);background:rgb(127 224 163/.05)}
+.spv-checkout-card .row.between{flex-wrap:wrap;gap:8px 12px}
+
 @media(max-width:760px){
+  .work .seg{max-width:100%}
+  .work .seg button{padding-inline:12px;font-size:13.5px}
   .qr-row{grid-template-columns:minmax(0,1fr);justify-items:start}
   .qr-svg{width:160px;height:160px}
-  .spv-grid,.guide-grid,.tour-tabs{grid-template-columns:minmax(0,1fr)}
-  .spv-card .pill,.judge-tour .pill,.judge-guide .pill{white-space:normal;text-align:center;padding:10px 16px;line-height:1.25}
+  .spv-grid,.guide-grid,.tour-tabs,.demo-stages{grid-template-columns:minmax(0,1fr)}
+  .spv-card .pill,.judge-tour .pill,.judge-guide .pill,.live-demo .pill{white-space:normal;text-align:center;padding:10px 16px;line-height:1.25}
   .ask{flex-wrap:wrap}.ask input{min-width:0;width:100%}
   .compare-wrap table{min-width:500px;font-size:14px}
   .compare-wrap td,.compare-wrap th{padding:10px 12px 10px 0}

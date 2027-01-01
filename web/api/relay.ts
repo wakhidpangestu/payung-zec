@@ -15,21 +15,31 @@ import { privateKeyToAccount, sign } from "viem/accounts";
 import { bscTestnet } from "viem/chains";
 import data from "../src/deployment.json" with { type: "json" };
 
+import proofData from "../src/proof-deployment.json" with { type: "json" };
+
 const ABI = parseAbi([
   "struct Order { uint256[] commitments; uint256 maxPremium; uint64 expiresAt; address refundKey; }",
   "struct SemaphoreProof { uint256 merkleTreeDepth; uint256 merkleTreeRoot; uint256 nullifier; uint256 message; uint256 scope; uint256[8] points; }",
+  "struct ZcashProof { bytes blockHeader; uint256 txIndex; bytes32[] merklePath; bytes txHeader; bytes32 prevoutsDigest; bytes32 sequenceDigest; bytes outputs; bytes transparentTail; bytes rest; }",
   "function depositHash(Order order) view returns (bytes20)",
   "function paymentDigest(bytes32 salt, bytes32 zcashTx, uint64 zats) view returns (bytes32)",
   "function zecPrice(uint256 tickets) view returns (uint64)",
   "function orderSalt(Order order) view returns (bytes32)",
   "function orderUsed(bytes32 salt) view returns (bool)",
   "function buyWithZec(Order order, bytes32 zcashTx, uint64 zats, bytes signature) returns (uint256 id)",
+  "function buyWithZecProof(Order order, ZcashProof proof) returns (uint256 id)",
+  "function checkPayment(Order order, ZcashProof proof) view returns (bytes32 zcashTx, uint256 zats, bool shielded)",
+  "function batchCount() view returns (uint256)",
+  "function confirmations(bytes32 blockHash) view returns (uint256)",
+  "function hashHeader(bytes header) pure returns (bytes32)",
   "event PaidWithZec(uint256 indexed id, bytes32 indexed order, bytes32 indexed zcashTx, uint64 zats)",
+  "event PaidWithZecProof(uint256 indexed id, bytes32 indexed order, bytes32 indexed zcashTx, uint256 zats, bool shielded)",
   "function finish(uint256 id, uint256 endPrice)",
   "function claim(uint256 id, address to, address relayer, uint256 fee, SemaphoreProof proof)",
   "error WrongState()", "error TooEarly()", "error TooLate()", "error SoldOut()", "error TicketAlreadyUsed()",
   "error InvalidProof()", "error WrongProofTarget()", "error NothingToPay()", "error BadPack()",
   "error OrderAlreadyUsed()", "error NotEnoughZec()", "error NotFromWatcher()",
+  "error NotConfirmed(uint256 confirmations)", "error NotInBlock()",
 ]);
 const MULTI = parseAbi([
   "struct Call { address target; bool allowFailure; bytes callData; }",
@@ -43,8 +53,13 @@ const LOW = 1_000_000_000_000_000n; // 0,001 tBNB
 const contracts = data.contracts as Partial<Record<string, { address: string }>>;
 const desk = contracts.ZecDesk?.address as Address | undefined;
 const pool = contracts.PayungPool!.address as Address;
-const rpc = process.env.PAYUNG_RPC;
-const urls = rpc ? [rpc] : ["https://bsc-testnet-rpc.publicnode.com", "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org"];
+const proofDesk = proofData.contracts.ZecProofDesk.address as Address;
+const proofPool = proofData.contracts.PayungPool.address as Address;
+const headerChain = proofData.contracts.ZcashHeaderChain.address as Address;
+const rpc = (process.env.PAYUNG_RPC ?? "").trim();
+const defaultUrls = ["https://bsc-testnet-rpc.publicnode.com", "https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet.drpc.org"];
+const urls = rpc ? [rpc, ...defaultUrls] : defaultUrls;
+const ZCASH_RPC = (process.env.PAYUNG_ZCASH_RPC ?? "").trim() || "https://zcash-testnet.gateway.tatum.io";
 const transport = fallback(urls.map((u) => http(u, { timeout: 10_000, retryCount: 1 })));
 const pub = createPublicClient({ chain: bscTestnet, transport, pollingInterval: 1000 });
 
@@ -211,14 +226,14 @@ export function readHeight(body: Uint8Array): number {
   return height;
 }
 /** Pembayaran yang dipakai: yang jumlahnya cukup dan paling lama di dalam blok. */
-export function choosePayment(list: Payment[], tip: number, price: bigint) {
+export function choosePayment(list: Payment[], tip: number, price: bigint, needed = CONFIRMATIONS) {
   const deep = (p: Payment) => (p.height > 0 ? Math.max(0, tip - p.height + 1) : 0);
   // Satu tiket menunjuk satu transaksi, jadi pembayaran yang dicicil tidak dijumlahkan.
   const best = list.reduce<Payment | null>((a, b) => (!a || b.zats > a.zats ? b : a), null);
   if (!best) return { state: "waiting" as const };
   const enough = list.filter((p) => p.zats >= price).sort((a, b) => deep(b) - deep(a))[0];
   if (!enough) return { state: "short" as const, payment: best };
-  return { state: deep(enough) >= CONFIRMATIONS ? "paid" as const : "confirming" as const, payment: enough, confirmations: deep(enough) };
+  return { state: deep(enough) >= needed ? "paid" as const : "confirming" as const, payment: enough, confirmations: deep(enough) };
 }
 
 async function zcash(method: string, ask: Uint8Array): Promise<Uint8Array> {
@@ -236,6 +251,140 @@ const unspent = (address: string, most: number) =>
 /** Pembayaran yang sudah masuk blok. */
 const payments = async (address: string) => readPayments(await unspent(address, 20), address);
 const tip = async () => readHeight(await zcash("GetLatestBlock", new Uint8Array()));
+
+async function zcashJsonRpc<T>(method: string, params: unknown[]): Promise<T> {
+  const res = await fetch(ZCASH_RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) throw new Error(`Zcash RPC ${res.status}`);
+  const payload = (await res.json()) as { result?: T; error?: { message?: string } };
+  if (payload.error || payload.result === undefined) throw new Error(payload.error?.message ?? `Missing ${method}`);
+  return payload.result;
+}
+
+async function fetchRawTxById(txidHex: string): Promise<Uint8Array> {
+  const hash = hex(txidHex.replace(/^0x/, "")).reverse();
+  const res = await zcash("GetTransaction", Uint8Array.from([26, 32, ...hash]));
+  const [msg] = messages(res);
+  const data = fields(msg!).get(1)?.[0] as Uint8Array | undefined;
+  if (!data?.length) throw new Error("Missing raw Zcash transaction");
+  return data;
+}
+
+function byteReader(b: Uint8Array) {
+  let at = 0;
+  const take = (n: number) => {
+    if (at + n > b.length) throw new Error("Truncated Zcash transaction");
+    return b.subarray(at, (at += n));
+  };
+  const count = () => {
+    const n = take(1)[0]!;
+    if (n < 0xfd) return n;
+    if (n === 0xfd) {
+      const p = take(2);
+      return p[0]! | (p[1]! << 8);
+    }
+    if (n === 0xfe) {
+      const p = take(4);
+      return (p[0]! | (p[1]! << 8) | (p[2]! << 16) | (p[3]! << 24)) >>> 0;
+    }
+    throw new Error("Varint too large");
+  };
+  return { take, count, done: () => at === b.length, at: () => at, from: (a: number) => b.subarray(a, at) };
+}
+
+function orchardDigest(r: ReturnType<typeof byteReader>, names: [string, string, string, string], withAnchor: boolean) {
+  const n = r.count();
+  if (!n) return digest(names[0]);
+  const list = Array.from({ length: n }, () => ({
+    cv: r.take(32), nf: r.take(32), rk: r.take(32), cmx: r.take(32), epk: r.take(32), enc: r.take(580), out: r.take(80),
+  }));
+  const flags = r.take(1);
+  const balance = r.take(8);
+  const anchor = r.take(32);
+  r.take(r.count());
+  r.take(64 * n + 64);
+  return digest(
+    names[0],
+    digest(names[1], ...list.flatMap((a) => [a.nf, a.cmx, a.epk, a.enc.subarray(0, 52)])),
+    digest(names[2], ...list.map((a) => a.enc.subarray(52, 564))),
+    digest(names[3], ...list.flatMap((a) => [a.cv, a.rk, a.enc.subarray(564), a.out])),
+    flags,
+    balance,
+    ...(withAnchor ? [anchor] : []),
+  );
+}
+
+const dsha = (...parts: Uint8Array[]) => sha256(join(...parts)).then((b) => sha256(b));
+
+export async function buildZcashProof(raw: Uint8Array, txids: string[], headerBytes: Uint8Array) {
+  const r = byteReader(raw);
+  const txHeader = r.take(20);
+  const ver = (txHeader[0]! | (txHeader[1]! << 8) | (txHeader[2]! << 16) | (txHeader[3]! << 24)) & 0x7fffffff;
+  if (ver !== 5 && ver !== 6) throw new Error(`Unsupported Zcash tx version ${ver}`);
+  const points: Uint8Array[] = [];
+  const sequences: Uint8Array[] = [];
+  for (let n = r.count(); n; n--) {
+    points.push(r.take(36));
+    r.take(r.count());
+    sequences.push(r.take(4));
+  }
+  const outs = r.count();
+  const outStart = r.at();
+  for (let n = outs; n; n--) {
+    r.take(8);
+    r.take(r.count());
+  }
+  const outputs = r.from(outStart);
+  if (r.count() || r.count()) throw new Error("Sapling proof builder not supported");
+  const six = ver === 6;
+  const restParts = [
+    digest("ZTxIdSaplingHash"),
+    orchardDigest(r, [six ? "ZTxIdOrchardH_v6" : "ZTxIdOrchardHash", "ZTxIdOrcActCHash", "ZTxIdOrcActMHash", "ZTxIdOrcActNHash"], !six),
+  ];
+  if (six) restParts.push(orchardDigest(r, ["ZTxIdIronwd_H_v6", "ZTxIdIrnActCH_v6", "ZTxIdIrnActMH_v6", "ZTxIdIrnActNH_v6"], false));
+  if (!r.done()) throw new Error("Trailing bytes in Zcash tx");
+
+  const prevoutsDigest = digest("ZTxIdPrevoutHash", ...points);
+  const sequenceDigest = digest("ZTxIdSequencHash", ...sequences);
+  const transparent = digest("ZTxIdTranspaHash", prevoutsDigest, sequenceDigest, digest("ZTxIdOutputsHash", outputs));
+  const id = blake2b(join(digest("ZTxIdHeadersHash", txHeader), transparent, ...restParts), {
+    dkLen: 32,
+    personalization: join(new TextEncoder().encode("ZcashTxHash_"), txHeader.subarray(8, 12)),
+  });
+
+  const ids = txids.map((x) => hex(x.replace(/^0x/, "")).reverse());
+  const index = ids.findIndex((x) => Buffer.from(x).equals(id));
+  if (index < 0) throw new Error("Transaction missing from Zcash block");
+  const merklePath: Hex[] = [];
+  let row: Uint8Array[] = ids;
+  for (let i = index; row.length > 1; i >>= 1) {
+    if (row.length % 2) row = [...row, row.at(-1)!];
+    merklePath.push(`0x${Buffer.from(row[i ^ 1]!).toString("hex")}`);
+    row = await Promise.all(Array.from({ length: row.length / 2 }, (_, k) => dsha(row[2 * k]!, row[2 * k + 1]!)));
+  }
+  if (!Buffer.from(row[0]!).equals(headerBytes.subarray(36, 68))) throw new Error("Merkle root mismatch");
+
+  const asHex = (b: Uint8Array): Hex => `0x${Buffer.from(b).toString("hex")}`;
+  return {
+    txid: `0x${Buffer.from(id).reverse().toString("hex")}` as Hex,
+    shielded: !points.length,
+    proof: {
+      blockHeader: asHex(headerBytes),
+      txIndex: String(index),
+      merklePath,
+      txHeader: asHex(txHeader),
+      prevoutsDigest: asHex(prevoutsDigest),
+      sequenceDigest: asHex(sequenceDigest),
+      outputs: asHex(outputs),
+      transparentTail: "0x" as Hex,
+      rest: asHex(join(...restParts)),
+    },
+  };
+}
 
 // ------------------------------------------------------------------ mengirim TAZ milik Payung
 //
@@ -373,22 +522,90 @@ export function pickCoins(coins: Coin[], price: bigint, random = Math.random) {
 // ------------------------------------------------------------------ tugas
 
 /** Pesanan ZEC untuk tiket-tiket ini, dibaca dari kontrak. */
-async function readOrder(commitments: bigint[]) {
+async function readOrder(commitments: bigint[], targetDesk: Address = desk!, targetPool: Address = pool) {
   const order = zecOrder(commitments);
   const read = (address: Address, functionName: string, args: unknown[]) =>
     pub.readContract({ address, abi: ABI, functionName, args } as never) as Promise<never>;
   const [salt, hash, price]: [Hex, Hex, bigint] = await Promise.all([
-    read(pool, "orderSalt", [order]), read(desk!, "depositHash", [order]), read(desk!, "zecPrice", [BigInt(commitments.length)]),
+    read(targetPool, "orderSalt", [order]), read(targetDesk, "depositHash", [order]), read(targetDesk, "zecPrice", [BigInt(commitments.length)]),
   ]);
-  return { order, salt, price, read, hash, used: (await read(pool, "orderUsed", [salt])) as boolean, address: await depositAddress(hash) };
+  return { order, salt, price, read, hash, used: (await read(targetPool, "orderUsed", [salt])) as boolean, address: await depositAddress(hash) };
+}
+
+const SPV_CONFIRMATIONS = 6;
+
+async function spvTicket(body: Record<string, unknown>) {
+  const commitments = list(body.commitments, 10).map(number);
+  if (![1, 5, 10].includes(commitments.length) || commitments.some((c) => !c || c >= FIELD)) throw new Refused("BadRequest");
+  const { order, salt, price, used, address } = await readOrder(commitments, proofDesk, proofPool);
+  if (used) return { state: "ticket", desk: "spv" };
+  const [seen, height] = await Promise.all([payments(address), tip()]).catch((e) => {
+    console.warn("zcash", (e as Error).message);
+    throw new Refused("ZcashDown", 502);
+  });
+  const pick = choosePayment(seen, height, price, SPV_CONFIRMATIONS);
+  if (pick.state === "waiting") return { state: "waiting", desk: "spv" };
+  const best = pick.payment;
+  if (pick.state === "short") return { state: "short", desk: "spv", zcashTx: best.txid.slice(2), zats: String(best.zats) };
+  if (pick.state === "confirming") {
+    return { state: "confirming", desk: "spv", zcashTx: best.txid.slice(2), confirmations: pick.confirmations, needed: SPV_CONFIRMATIONS };
+  }
+
+  const [rawTx, blockHeaderHex, blockInfo] = await Promise.all([
+    fetchRawTxById(best.txid),
+    zcashJsonRpc<string>("getblockheader", [String(best.height), false]),
+    zcashJsonRpc<{ tx: string[] }>("getblock", [String(best.height), 1]),
+  ]).catch((e) => {
+    console.warn("spv-proof", (e as Error).message);
+    throw new Refused("ZcashDown", 502);
+  });
+  const headerBytes = hex(blockHeaderHex.replace(/^0x/, ""));
+  const built = await buildZcashProof(rawTx, blockInfo.tx, headerBytes);
+  const contractProof = { ...built.proof, txIndex: BigInt(built.proof.txIndex) };
+
+  const headerHash = await pub.readContract({ address: headerChain, abi: ABI, functionName: "hashHeader", args: [built.proof.blockHeader] });
+  const headerConfs = Number(await pub.readContract({ address: headerChain, abi: ABI, functionName: "confirmations", args: [headerHash] }));
+  if (headerConfs < SPV_CONFIRMATIONS) {
+    return {
+      state: "needs_headers",
+      desk: "spv",
+      zcashTx: best.txid.slice(2),
+      blockHeight: best.height,
+      headerConfirmations: headerConfs,
+      needed: SPV_CONFIRMATIONS,
+      proof: built.proof,
+      to: proofDesk,
+    };
+  }
+
+  await pub.readContract({ address: proofDesk, abi: ABI, functionName: "checkPayment", args: [order, contractProof] });
+  const calldata = encodeFunctionData({ address: proofDesk, abi: ABI, functionName: "buyWithZecProof", args: [order, contractProof] } as never);
+  if (body.broadcast === false || !signer()) {
+    return {
+      state: "proof_ready",
+      desk: "spv",
+      zcashTx: best.txid.slice(2),
+      blockHeight: best.height,
+      proof: built.proof,
+      calldata,
+      to: proofDesk,
+    };
+  }
+
+  const receipt = await send({ address: proofDesk, abi: ABI, functionName: "buyWithZecProof", args: [order, contractProof] });
+  const [paid] = parseEventLogs({ abi: ABI, eventName: "PaidWithZecProof", logs: receipt.logs });
+  await recycle(salt, address).catch((e) => console.warn("daur ulang", (e as Error).message));
+  return { state: "ticket", desk: "spv", tx: receipt.transactionHash, zcashTx: best.txid.slice(2), batch: paid && Number(paid.args.id) };
 }
 
 async function ticket(body: Record<string, unknown>) {
+  if (body.desk === "spv") return spvTicket(body);
+  if (!signer()) throw new Refused("Off", 503);
   if (!desk) throw new Refused("Off", 503);
   const commitments = list(body.commitments, 10).map(number);
   if (![1, 5, 10].includes(commitments.length) || commitments.some((c) => !c || c >= FIELD)) throw new Refused("BadRequest");
   const { order, salt, price, read, used, address } = await readOrder(commitments);
-  if (used) return { state: "ticket" };
+  if (used) return { state: "ticket", desk: "zecdesk" };
   const [seen, height] = await Promise.all([payments(address), tip()]).catch((e) => {
     console.warn("zcash", (e as Error).message);
     throw new Refused("ZcashDown", 502);
@@ -456,8 +673,10 @@ async function demo(body: Record<string, unknown>) {
 }
 
 async function claim(body: Record<string, unknown>) {
+  if (!signer()) throw new Refused("Off", 503);
   const id = batchId(body.batch);
   const to = body.to as Address;
+  const targetPool = body.desk === "spv" ? proofPool : pool;
   if (typeof to !== "string" || !isAddress(to, { strict: false }) || to === zeroAddress) throw new Refused("BadRequest");
   const args = list(body.proofs, 10).map((x) => {
     const p = (x ?? {}) as Record<string, unknown>;
@@ -469,22 +688,23 @@ async function claim(body: Record<string, unknown>) {
     }] as const;
   });
   // Dicoba satu per satu dulu, supaya sebab penolakannya jelas.
-  for (const a of args) await pub.simulateContract({ address: pool, abi: ABI, functionName: "claim", args: a as never, account: signer()! });
-  if (args.length === 1) return { tx: (await send({ address: pool, abi: ABI, functionName: "claim", args: args[0] })).transactionHash };
-  const calls = args.map((a) => ({ target: pool, allowFailure: false, callData: encodeFunctionData({ abi: ABI, functionName: "claim", args: a as never }) }));
+  for (const a of args) await pub.simulateContract({ address: targetPool, abi: ABI, functionName: "claim", args: a as never, account: signer()! });
+  if (args.length === 1) return { tx: (await send({ address: targetPool, abi: ABI, functionName: "claim", args: args[0] })).transactionHash };
+  const calls = args.map((a) => ({ target: targetPool, allowFailure: false, callData: encodeFunctionData({ abi: ABI, functionName: "claim", args: a as never }) }));
   return { tx: (await send({ address: MULTICALL, abi: MULTI, functionName: "aggregate3", args: [calls] })).transactionHash };
 }
 
 async function finish(body: Record<string, unknown>) {
+  if (!signer()) throw new Refused("Off", 503);
   const ratio = body.ratio;
   if (typeof ratio !== "number" || !(ratio > 0 && ratio <= 3)) throw new Refused("BadRequest");
-  const target = desk ?? (contracts.TestnetDesk!.address as Address);
+  const target = body.desk === "spv" ? proofDesk : (desk ?? (contracts.TestnetDesk!.address as Address));
   return { tx: (await send({ address: target, abi: ABI, functionName: "finish", args: [batchId(body.batch), (START_PRICE * BigInt(Math.round(ratio * 1e6))) / 1_000_000n] })).transactionHash };
 }
 
 // ------------------------------------------------------------------ pintu masuk
 
-const JOBS = { ticket, claim, finish, demo };
+const JOBS = { ticket, spv_ticket: spvTicket, claim, finish, demo };
 const reply = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 
@@ -507,13 +727,12 @@ const alive = async () => {
 /** Apakah server siap, dan alamat mana yang mengirim transaksinya. */
 export async function GET(): Promise<Response> {
   const on = await alive().catch(() => false);
-  return reply({ on, zec: on && Boolean(desk), address: signer()?.address ?? null });
+  return reply({ on, zec: on && Boolean(desk), spv: Boolean(proofDesk), address: signer()?.address ?? null });
 }
 
 export async function POST(request: Request): Promise<Response> {
   try {
     if (tooMany(request)) throw new Refused("TooMany", 429);
-    if (!signer()) throw new Refused("Off", 503);
     const text = await request.text();
     if (text.length > 20_000) throw new Refused("BadRequest", 413);
     let body: Record<string, unknown>;
@@ -524,6 +743,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     const job = typeof body?.job === "string" && Object.hasOwn(JOBS, body.job) ? JOBS[body.job as keyof typeof JOBS] : null;
     if (!job) throw new Refused("BadRequest");
+    if (body.job === "demo" && !signer()) throw new Refused("Off", 503);
     return reply(await job(body));
   } catch (e) {
     if (e instanceof Refused) return reply({ error: e.message }, e.status);

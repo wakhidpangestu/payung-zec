@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AbiCoder, keccak256 } from "ethers";
+import { AbiCoder, id, keccak256 } from "ethers";
 import { NoirZcashWalletAdapter } from "@rhea-finance/zcash-wallet-adapter/noir-wallet";
 import { closes, dateOf, payout, premium, presets, spot, today, year } from "../src/price.ts";
 import { dayOf, prices, rounds, summary, worst } from "../scripts/provider.ts";
 import { depositAddress, isTestAddress, sendTest, zatsToZec, zcashPaymentUri } from "../src/zec.ts";
 import { encodeQr, qrSvg } from "../src/qr.ts";
 import { buildSubmitHeadersCalldata, HEADER_BYTES, NO_INPUTS, parseHeaderMeta, reverseHash32 } from "../src/spv.ts";
-import { buildHeaderSyncPlan, validateConsecutiveHeaders } from "../api/spv-sync.ts";
+import { buildHeaderSyncPlan, GET as spvSyncGet, POST as spvSyncPost, validateConsecutiveHeaders } from "../api/spv-sync.ts";
 import {
-  buildZcash, choosePayment, depositAddress as serverAddress, payToKey, pickCoins, publicKey, readHeight, readPayments, tooManyDemos, zcashFee, type Coin,
+  buildZcash, buildZcashProof, choosePayment, depositAddress as serverAddress, payToKey, pickCoins, publicKey, readHeight, readPayments, tooManyDemos, zcashFee, type Coin,
 } from "../api/relay.ts";
+import { createHash } from "node:crypto";
+import { blake2b } from "@noble/hashes/blake2";
 import { firstMessage, paidTo, parseTx, readBlockHeight, readRaw } from "../src/zcash-tx.ts";
 import { BackupError, claimMessage, claimScope, keepBest, maybeLeft, pendingZec, pickBatch, readBackup, writeBackup, ZEC_WAIT } from "../src/ticket.ts";
 
@@ -353,4 +355,129 @@ test("SPV header parsing, submit calldata encoding, and sync plan helpers", () =
   const plan = buildHeaderSyncPlan(4784089, 4784120);
   assert.deepEqual(plan, { fromHeight: 4784090, toHeight: 4784109, count: 20, blocksBehind: 31 });
   assert.equal(buildHeaderSyncPlan(4784120, 4784120).count, 0);
+
+  // Consecutive 2-header prevHash link verification via double SHA-256
+  const dsha1 = createHash("sha256").update(createHash("sha256").update(buf).digest()).digest();
+  const buf2 = new Uint8Array(HEADER_BYTES);
+  new DataView(buf2.buffer).setUint32(0, 5, true);
+  buf2.set(dsha1, 4);
+  const header2Hex = `0x${Buffer.from(buf2).toString("hex")}` as const;
+  const two = validateConsecutiveHeaders([headerHex, header2Hex], `0x${"11".repeat(32)}`);
+  assert.equal(two.count, 2);
+  assert.throws(() => validateConsecutiveHeaders([headerHex, headerHex], `0x${"11".repeat(32)}`));
+});
+
+test("GET and POST /api/spv-sync return HTTP 200 with live tip status and consecutive header calldata", async () => {
+  const h1 = new Uint8Array(HEADER_BYTES);
+  new DataView(h1.buffer).setUint32(0, 5, true);
+  h1.fill(0xaa, 4, 36);
+  const h1Hash = createHash("sha256").update(createHash("sha256").update(h1).digest()).digest();
+  const h2 = new Uint8Array(HEADER_BYTES);
+  new DataView(h2.buffer).setUint32(0, 5, true);
+  h2.set(h1Hash, 4);
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("GetLatestBlock")) {
+      // BlockID height = 4784091 (varint: 0xdb 0xff 0xa3 0x02) + grpc-status: 0 trailer
+      const frame0 = [0, 0, 0, 0, 5, 8, 0xdb, 0xff, 0xa3, 0x02];
+      const trailer = [...new TextEncoder().encode("grpc-status: 0\r\n")];
+      const frame1 = [128, 0, 0, 0, trailer.length, ...trailer];
+      return new Response(Uint8Array.from([...frame0, ...frame1]), { status: 200 });
+    }
+    if (url.includes("tatum.io")) {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      const height = body.params?.[0];
+      const raw = height === "4784090" ? Buffer.from(h1).toString("hex") : Buffer.from(h2).toString("hex");
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: raw }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    const rawBody = JSON.parse(String(init?.body ?? "{}"));
+    const calls = Array.isArray(rawBody) ? rawBody : [rawBody];
+    const SEL_CP = id("checkpointHeight()").slice(0, 10);
+    const SEL_TIP = id("tipHeight()").slice(0, 10);
+    const SEL_CANON = id("canonical(uint256)").slice(0, 10);
+    const results = calls.map((c: { id: number; params?: [{ data?: string }] }) => {
+      const data = c.params?.[0]?.data ?? "";
+      let result = `0x${"00".repeat(32)}`;
+      if (data.startsWith(SEL_CP)) result = `0x${(4784071).toString(16).padStart(64, "0")}`;
+      else if (data.startsWith(SEL_TIP)) result = `0x${(4784089).toString(16).padStart(64, "0")}`;
+      else if (data.startsWith(SEL_CANON)) result = `0x${"aa".repeat(32)}`;
+      return { jsonrpc: "2.0", id: c.id, result };
+    });
+    return new Response(JSON.stringify(Array.isArray(rawBody) ? results : results[0]), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const getRes = await spvSyncGet();
+    assert.equal(getRes.status, 200);
+    const statusBody = (await getRes.json()) as Record<string, unknown>;
+    assert.equal(statusBody.chainId, 97);
+    assert.equal(statusBody.checkpointHeight, 4784071);
+    assert.equal(statusBody.onChainTipHeight, 4784089);
+    assert.equal(statusBody.zcashNetworkTipHeight, 4784091);
+    assert.equal(statusBody.blocksBehind, 2);
+
+    const postRes = await spvSyncPost(new Request("http://localhost/api/spv-sync", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ maxBlocks: 2 }),
+    }));
+    assert.equal(postRes.status, 200);
+    const postBody = (await postRes.json()) as Record<string, unknown>;
+    assert.equal(postBody.broadcast, false);
+    assert.equal(postBody.count, 2);
+    assert.equal(postBody.fromHeight, 4784090);
+    assert.equal(postBody.toHeight, 4784091);
+    assert.equal(postBody.headersBytes, 2 * HEADER_BYTES);
+    assert.ok(String(postBody.calldata).startsWith("0x"));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("buildZcashProof constructs valid ZcashTx.Proof matching Merkle root and NO_INPUTS", async () => {
+  const outScript = Buffer.from(`17a914${"11".repeat(20)}87`, "hex");
+  const zatsLe = Buffer.alloc(8);
+  zatsLe.writeBigUInt64LE(300_701n);
+  const rawTx = Buffer.concat([
+    Buffer.from("050000800a27a7269230e1420000000046ff4800", "hex"), // 20-byte v5 txHeader
+    Buffer.from([0]), // 0 transparent inputs -> shielded (NO_INPUTS)
+    Buffer.from([1]), zatsLe, outScript, // 1 transparent P2SH output
+    Buffer.from([0, 0, 0]), // 0 sapling spends, 0 sapling outs, 0 orchard actions
+  ]);
+  const b2 = (name: string | Uint8Array, data: Uint8Array) =>
+    Buffer.from(blake2b(data, { dkLen: 32, personalization: typeof name === "string" ? Buffer.from(name) : name }));
+  const txidInternal = b2(
+    Buffer.concat([Buffer.from("ZcashTxHash_"), rawTx.subarray(8, 12)]),
+    Buffer.concat([
+      b2("ZTxIdHeadersHash", rawTx.subarray(0, 20)),
+      b2("ZTxIdTranspaHash", Buffer.concat([
+        b2("ZTxIdPrevoutHash", new Uint8Array()),
+        b2("ZTxIdSequencHash", new Uint8Array()),
+        b2("ZTxIdOutputsHash", Buffer.concat([zatsLe, outScript])),
+      ])),
+      b2("ZTxIdSaplingHash", new Uint8Array()),
+      b2("ZTxIdOrchardHash", new Uint8Array()),
+    ]),
+  );
+  const txidExplorer = Buffer.from(txidInternal).reverse().toString("hex");
+  const siblingInternal = Buffer.alloc(32, 0x33);
+  const siblingExplorer = Buffer.from(siblingInternal).reverse().toString("hex");
+  const dshaPair = createHash("sha256").update(createHash("sha256").update(Buffer.concat([txidInternal, siblingInternal])).digest()).digest();
+  const header = new Uint8Array(HEADER_BYTES);
+  header.set(dshaPair, 36);
+
+  const built = await buildZcashProof(rawTx, [txidExplorer, siblingExplorer], header);
+  assert.equal(built.shielded, true);
+  assert.equal(built.txid, `0x${txidExplorer}`);
+  assert.equal(built.proof.prevoutsDigest, NO_INPUTS);
+  assert.equal(built.proof.merklePath.length, 1);
+  assert.equal(built.proof.txIndex, "0");
 });

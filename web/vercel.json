@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "trailingSlash": false,
+  "crons": [
+    { "path": "/api/spv-sync", "schedule": "0 0 * * *" }
+  ],
   "rewrites": [
     { "source": "/app", "destination": "/index.html" },
     { "source": "/proof", "destination": "/index.html" },
