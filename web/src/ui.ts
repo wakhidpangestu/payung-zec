@@ -7,6 +7,13 @@ const listeners: (() => void)[] = [];
 export const lang = (): Lang => (document.documentElement.lang === "id" ? "id" : "en");
 export const say = (en: string, id: string) => (lang() === "id" ? id : en);
 
+function syncLangDom() {
+  const isId = lang() === "id";
+  for (const node of document.querySelectorAll<HTMLElement>("[data-en][data-id]")) {
+    node.textContent = isId ? node.dataset.id! : node.dataset.en!;
+  }
+}
+
 /** Jalankan sekarang dan setiap kali bahasa diganti. */
 export function render(fn: () => void) {
   listeners.push(fn);
@@ -15,6 +22,7 @@ export function render(fn: () => void) {
 
 export function setLang(next: Lang) {
   document.documentElement.lang = next;
+  syncLangDom();
   try {
     localStorage.setItem("payung-lang", next);
   } catch {
@@ -31,6 +39,7 @@ export function initLang() {
     // Pakai bahasa browser.
   }
   document.documentElement.lang = (saved ?? navigator.language).startsWith("id") ? "id" : "en";
+  syncLangDom();
   for (const button of document.querySelectorAll("[data-lang]"))
     button.addEventListener("click", () => setLang(lang() === "id" ? "en" : "id"));
 }

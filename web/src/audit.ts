@@ -22,6 +22,8 @@ export function startAudit() {
   $("test-list").append(...names.map((n) => el("li", {}, words(n))));
   render(() => {
     line.textContent = rest();
+    const summary = document.getElementById("tests-summary");
+    if (summary) summary.textContent = say(`List all ${total} tests`, `Lihat semua ${total} tes`);
     document.querySelectorAll("[data-tests]").forEach((n) => (n.textContent = String(total)));
   });
 }

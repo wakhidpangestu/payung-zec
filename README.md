@@ -1,20 +1,29 @@
 # Payung ZEC
 
-Weekly price protection for people who hold ZEC, without showing the world how much they hold.
+**Shielded ZEC-to-BNB Infrastructure featuring a live on-chain Equihash(200,9) SPV Light Client (`ZcashHeaderChain` + `ZecProofDesk`), showcased by a Semaphore-private weekly ZEC crash protection pool (`PayungPool`).**
 
-You pay a small fixed price today. If ZEC ends the week more than 20% down, each $100 ticket pays you up to $30. If it doesn't, the ticket price is gone. A zero-knowledge proof keeps the purchase and the payout apart.
+Payung connects shielded Zcash payments to BNB Chain smart contracts without exposing which buyer funded which payout. As its flagship consumer showcase, ZEC holders pay a small fixed price today and, if ZEC ends the week more than 20% down, each $100 ticket pays up to $30 privately to a fresh BNB Chain address via a zero-knowledge Semaphore proof.
 
-Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype: it runs on BSC Testnet with pretend money and a pretend price, and no outside firm has audited it.
+Built for the ZEC track of the BNB Chain Privacy Hackathon. It is a prototype running on BSC Testnet and Zcash Testnet with test funds and a simulated price feed, and no outside firm has audited it.
 
 **Watch:** [pitch, 2:42](https://youtu.be/ZPVyGJHTf3I) · [demo of one full round on the live site, 1:55](https://youtu.be/y-gSUEriKuw)
 
 ## The problem, and why ZEC and BNB Chain
 
-**The problem.** In June 2026 ZEC closed at $610 and seven days later at $430. Protection against that exists on public chains, but it shows everyone what you hold, what you paid and what you got back. People who chose a private coin should not have to give that up.
+**The problem.** In June 2026 ZEC closed at $610 and seven days later at $430. Downside protection exists on public chains, but using it exposes your balance, purchase timing, and payout wallet to the world. People who chose a private coin should not have to give up that privacy to hedge on BNB Chain.
 
-**What ZEC does here.** You pay for a ticket from a shielded ZEC balance. Each order gets its own Zcash address, worked out by the contract, so the payment can be checked without naming the sender.
+**What ZEC does here.** Buyers fund orders from a shielded ZEC balance (`utest1...`). Each order gets a deterministic per-order Zcash P2SH deposit address derived on-chain from its ticket commitments (`orderSalt`), so payments are verified against the order without naming the sender.
 
-**What BNB Chain does here.** Zcash has no smart contracts. BNB Chain holds the reserve, applies the payout rule and checks the zero-knowledge proof. In return it gets a reason for ZEC holders to use it: a product that pays out there and that they can pay for in ZEC.
+**What BNB Chain does here.** Zcash has no smart contracts. BNB Chain hosts both the verification infrastructure (`ZcashHeaderChain` + `ZecProofDesk`, plus `ZecDesk` for low-latency testnet UX) and the consumer showcase (`PayungPool`), holding locked reserves, applying the payout rule, and verifying Semaphore Groth16 claims.
+
+## Security boundaries and proof scope
+
+Payung ships two ZEC-to-BNB verification paths on BSC Testnet with distinct trust assumptions:
+
+1. **Live checkout (`ZecDesk`, watcher-attested).** The live `/app` checkout routes through `ZecDesk` so users get fast confirmation (3 Zcash blocks) without running a continuous block header relayer. `web/api/relay.ts` reads a public Zcash Testnet node and signs `(order, zcashTx, zats)` attestations, and holds the single secp256k1 key used in `ZecDesk` P2SH deposit scripts (`<orderSalt> OP_DROP <serverPubKey> OP_CHECKSIG`).
+   - **Boundary:** A compromised watcher key or dishonest Zcash node could attest a fake deposit or stall new ZEC-funded mints, and controls test ZEC swept from `ZecDesk` deposit addresses. It **cannot** steal locked reserve funds, alter settled batch payouts, freeze existing tickets, or forge Semaphore claims in `PayungPool`.
+2. **Trustless SPV (`ZcashHeaderChain` + `ZecProofDesk`, deployed and verified).** Deployed alongside `ZecDesk` and interactively verifiable in `/proof` and `/app`, `ZcashHeaderChain` verifies Zcash Equihash(200,9) headers via the EIP-152 `BLAKE2F` precompile and tracks cumulative work, while `ZecProofDesk.checkPayment()` verifies 6-block depth, Merkle inclusion, deterministic `depositHash(order)` outputs, and zero transparent inputs (`shielded == true`, Sapling/Orchard pool origin) directly in Solidity with zero server signature.
+   - **Proof scope:** `ZecProofDesk` removes the server attestation key and single-node read trust, but still assumes an honest `checkpointHeight` starting header, honest Zcash miner consensus (weaker on low-hashrate Zcash Testnet than mainnet), and custody of swept ZEC by the desk's Zcash key (kept separate from `ZecDesk`'s key so one ZEC payment cannot mint on both desks). `/app` keeps `ZecDesk` as the live checkout until a dedicated continuous header relayer is funded (relaying every Zcash block costs ~413k gas per header in 20-block batches, or ~1.4B gas/day).
 
 ## Judge verification (Shielded Labs x NoirWallet track)
 
@@ -22,11 +31,11 @@ Start with the **[live proof page](https://payung-zec.vercel.app/proof)** (no wa
 
 | Track criterion | Verified evidence |
 |---|---|
-| **Functionality** | **116/116** Foundry tests (including 512-run fuzzing, 12,800-call solvency invariants, and real Semaphore 4.13 Groth16 proofs), **22/22** web unit tests, **5/5** Playwright E2E suites (injected NoirWallet v2.3.0, fallback QR/URI, mainnet guard, live SPV, desktop/mobile QA), **12/12** live on-chain checks, and **9/9** BSC Testnet contracts `exact_match` verified on Sourcify. Live round with real test ZEC: [Zcash tx](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [BSC ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [ZK payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). [Watch demo (1:55)](https://youtu.be/y-gSUEriKuw) |
-| **ZEC Adoption** | Direct utility for ZEC holders: weekly downside protection paid from a **shielded ZEC balance** via live browser-detected NoirWallet (`window.noirwallet` + `@rhea-finance/zcash-wallet-adapter`, with mainnet guard) or any Zcash testnet wallet via scannable ZIP-321 QR/URI. Each order derives a deterministic per-order P2SH deposit address (`ZecDesk.depositHash`, bound to `orderSalt`) on-chain so payments verify without exposing the sender. [Architecture](docs/ARCHITECTURE.md#a-zec-payment-on-testnet) |
-| **BNB Chain Value** | Brings shielded ZEC demand and reserve liquidity onto BNB Chain, where smart contracts enforce the $30 reserve lock, payout formula, and Semaphore ZK membership claims. Also deploys an on-chain Zcash light client (`ZcashHeaderChain` + `ZecProofDesk`) verifying Equihash(200, 9) headers via EIP-152 BLAKE2F on BSC Testnet, interactively verifiable live in `/app` and `/proof` |
+| **Functionality** | **116/116** Foundry tests (including 512-run fuzzing, 12,800-call solvency invariants, and real Semaphore 4.13 Groth16 proofs), **22/22** web unit tests, **5/5** Playwright E2E suites (injected NoirWallet v2.3.0, fallback QR/URI, mainnet guard, live SPV, desktop/mobile QA), **12/12** live on-chain checks, and **9/9** BSC Testnet contracts `exact_match` verified on Sourcify and BscScan Testnet. Live round with real test ZEC: [Zcash tx](https://testnet.zcashexplorer.app/transactions/31f4266a1259f572706726212f26763e513de72cf3dc15336ee2e9812d84f10c), [BSC ticket](https://testnet.bscscan.com/tx/0xf5f28377d2fa04d20f2978396505e6bfdf87346947d0220ee76958e7f9dbd887), [ZK payout](https://testnet.bscscan.com/tx/0xcd24bf809147ae831c0eced64bf99ef611c325c3015de2315460e59b94c84424). [Watch demo (1:55)](https://youtu.be/y-gSUEriKuw) |
+| **ZEC Adoption** | Direct utility for ZEC holders: shielded ZEC payments via live browser-detected NoirWallet (`window.noirwallet` + `@rhea-finance/zcash-wallet-adapter`, with mainnet guard) or any Zcash testnet wallet via scannable ZIP-321 QR/URI. Each order derives a deterministic per-order P2SH deposit address (`depositHash`, bound to `orderSalt`) on-chain so payments verify without exposing the sender. [Architecture](docs/ARCHITECTURE.md#a-zec-payment-on-testnet) |
+| **BNB Chain Value** | Brings shielded ZEC demand, SPV verification, and reserve liquidity onto BNB Chain: `ZcashHeaderChain` + `ZecProofDesk` verify Equihash(200,9) headers via EIP-152 `BLAKE2F` on BSC Testnet, while `PayungPool` enforces the $30 reserve lock, payout formula, and Semaphore ZK claims. Both are interactively verifiable live in `/proof` and `/app`. |
 | **User Experience** | Zero-friction onboarding: walletless **Practice mode** runs real browser ZK proofs, **Pay with NoirWallet** with live extension detection + ZIP-321 QR/URI fallback, **No wallet? Payung pays** sends real test ZEC for 1-ticket trials, encrypted backup file verification, gasless server-relayed claims to fresh addresses, responsive desktop and mobile UI in English and Indonesian. [Live app](https://payung-zec.vercel.app/app) |
-| **Adoption Potential** | **Trustless SPV path already live and interactively verifiable on BSC Testnet**: `/proof` and `/app` let anyone inspect live `ZcashHeaderChain` canonical block headers and run `ZecProofDesk.checkPayment()` + `checkProofOfWork()` via read-only EVM `eth_call` with zero server trust ([Zcash payment](https://testnet.zcashexplorer.app/transactions/e38d7481624dd967099ab76d837de9eba2684b9adb2510b1c3e136d76debcbf4), [18 Equihash headers](https://testnet.bscscan.com/tx/0x5d5c718874d613fe0e110f666c83dbeaaa137f636f605e78fdb4e235a707a799), [ticket](https://testnet.bscscan.com/tx/0x8a89bd29bd3b953261f099cbab54115ae55fb1adf10abb7a20ce89037ec87ddd), [payout](https://testnet.bscscan.com/tx/0x8cf75ebdbb8c8d0d50f12fe220c71aa7c6a5478d054259986d03cac7c622ab70)). Backtested LP economics across 2,738 rounds since 2019 ([Provider P&L](docs/PROVIDER.md)) plus a 50-line wallet SDK integration example ([Integration guide](docs/INTEGRATION.md)) |
+| **Adoption Potential** | **Trustless SPV path already live and interactively verifiable on BSC Testnet**: `/proof` and `/app` let anyone inspect live `ZcashHeaderChain` canonical block headers and run `ZecProofDesk.checkPayment()` + `checkProofOfWork()` via read-only EVM `eth_call` with zero server trust ([Zcash payment](https://testnet.zcashexplorer.app/transactions/e38d7481624dd967099ab76d837de9eba2684b9adb2510b1c3e136d76debcbf4), [18 Equihash headers](https://testnet.bscscan.com/tx/0x5d5c718874d613fe0e110f666c83dbeaaa137f636f605e78fdb4e235a707a799), [ticket](https://testnet.bscscan.com/tx/0x8a89bd29bd3b953261f099cbab54115ae55fb1adf10abb7a20ce89037ec87ddd), [payout](https://testnet.bscscan.com/tx/0x8cf75ebdbb8c8d0d50f12fe220c71aa7c6a5478d054259986d03cac7c622ab70)). Backtested LP economics across 2,738 rounds since 2019 ([Provider P&L](docs/PROVIDER.md)) plus a 50-line wallet SDK integration example ([Integration guide](docs/INTEGRATION.md)). |
 
 ## Try it
 
@@ -56,10 +65,10 @@ Start with the **[live proof page](https://payung-zec.vercel.app/proof)** (no wa
 
 | Contract | Role | Address |
 |---|---|---|
+| ZcashHeaderChain | Trustless on-chain Zcash Equihash(200,9) SPV light client | [`0xcfc8ac7fbea02bd61fa6538682ece6997a58351a`](https://repo.sourcify.dev/97/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a) |
+| ZecProofDesk | Trustless SPV ZEC desk (no server signature) | [`0x29979da4625604236e99576e2c2a6d9ff65d00ea`](https://repo.sourcify.dev/97/0x29979da4625604236e99576e2c2a6d9ff65d00ea) |
 | PayungPool | Live site pool: tickets, $30 reserve lock, Semaphore claims | [`0x3922198e32202E113CA5208CD2672b086D1E71a5`](https://repo.sourcify.dev/97/0x3922198e32202E113CA5208CD2672b086D1E71a5) |
 | ZecDesk | Live site ZEC desk: deterministic deposit addresses + ticket minting | [`0x6b95a81e9215ff8f079edde4843f234ce3ea403a`](https://repo.sourcify.dev/97/0x6b95a81e9215ff8f079edde4843f234ce3ea403a) |
-| ZcashHeaderChain | Trustless on-chain Zcash Equihash(200, 9) light client | [`0xcfc8ac7fbea02bd61fa6538682ece6997a58351a`](https://repo.sourcify.dev/97/0xcfc8ac7fbea02bd61fa6538682ece6997a58351a) |
-| ZecProofDesk | Trustless SPV ZEC desk (no server signature) | [`0x29979da4625604236e99576e2c2a6d9ff65d00ea`](https://repo.sourcify.dev/97/0x29979da4625604236e99576e2c2a6d9ff65d00ea) |
 
 The remaining five contracts (`TestUSDT`, `TestnetPriceSource`, `Semaphore`, `SemaphoreVerifier`, and `ZecProofDesk`'s `PayungPool`) are listed in [`docs/SECURITY.md`](docs/SECURITY.md#deployment). All nine match their source code exactly (`exact_match`) on Sourcify and are verified on BscScan Testnet.
 
