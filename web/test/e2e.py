@@ -87,17 +87,53 @@ def mock_relay(page):
             route.fulfill(
                 status=200,
                 content_type="application/json",
-                body=json.dumps({"on": True, "zec": True, "address": "0x0000000000000000000000000000000000001234"}),
+                body=json.dumps({"on": True, "zec": True, "spv": True, "address": "0x0000000000000000000000000000000000001234"}),
             )
         else:
             body = json.loads(route.request.post_data or "{}")
             job = body.get("job")
             if job == "ticket":
-                route.fulfill(status=200, content_type="application/json", body=json.dumps({"state": "waiting"}))
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({"state": "waiting", "desk": body.get("desk", "zecdesk")}))
             else:
                 route.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True}))
 
     page.route("**/api/relay", handle)
+
+    def handle_spv_sync(route):
+        if route.request.method == "GET":
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "chainId": 97,
+                    "headerChain": "0xcfc8ac7fbea02bd61fa6538682ece6997a58351a",
+                    "proofDesk": "0x29979da4625604236e99576e2c2a6d9ff65d00ea",
+                    "checkpointHeight": 4784071,
+                    "onChainTipHeight": 4784089,
+                    "onChainTipExplorerHash": "000013fdd481862d4dd53897f37b69a635f04b2d4599d992d82012a7ee7b0353",
+                    "zcashNetworkTipHeight": 4784120,
+                    "blocksBehind": 31,
+                    "nextBatch": {"fromHeight": 4784090, "toHeight": 4784109, "count": 20, "blocksBehind": 31},
+                    "estimatedGasPerHeader": 413000,
+                    "relayerConfigured": False,
+                }),
+            )
+        else:
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "broadcast": False,
+                    "to": "0xcfc8ac7fbea02bd61fa6538682ece6997a58351a",
+                    "calldata": "0xef7fa71b" + "00" * 100,
+                    "count": 5,
+                    "fromHeight": 4784090,
+                    "toHeight": 4784094,
+                    "headersBytes": 5 * 1487,
+                }),
+            )
+
+    page.route("**/api/spv-sync", handle_spv_sync)
 
 
 def open_zec_pay_step(page):
@@ -175,6 +211,17 @@ def main():
             assert page1.locator(".qr-svg svg path").count() == 1, "QR SVG missing path"
             assert page1.get_by_role("button", name="No wallet? Payung pays").is_visible()
             assert page1.locator('a[href*="chromewebstore.google.com/detail/noir-wallet"]').first.is_visible()
+
+            # Switch to Trustless SPV (ZecProofDesk.buyWithZecProof) checkout path
+            page1.get_by_role("radio", name="ZecProofDesk (SPV)").click()
+            page1.locator('[data-spv-checkout="true"]').wait_for(state="visible", timeout=15_000)
+            spv_uri = page1.locator("[data-zcash-uri]").get_attribute("data-zcash-uri") or ""
+            assert spv_uri.startswith("zcash:t2"), f"Unexpected SPV ZIP-321 URI: {spv_uri}"
+            page1.get_by_role("button", name="Check ZecProofDesk.checkPayment live").click()
+            page1.wait_for_function("() => document.querySelector('[data-spv-checkout]')?.innerText.includes('Verified live on ZecProofDesk')", timeout=25_000)
+            # Switch back to ZecDesk 3-block fast-demo
+            page1.get_by_role("radio", name="ZecDesk (3-block)").click()
+            page1.locator('[data-zcash-uri]').wait_for(state="visible", timeout=15_000)
 
             # Elevated Primary Trustless SPV Verifier on /app
             spv_board = page1.locator("#spv-board")
@@ -289,6 +336,11 @@ def main():
                     if route == "/":
                         # Verify 10-Second Judge Guide is present and no concatenated EN/ID text in DOM (e.g. "Open the appBuka aplikasi")
                         assert "10-Second Judge Guide" in page.locator("#judge-guide").inner_text()
+                        if tag == "desktop":
+                            page.locator("#hero-live-demo").click()
+                            page.locator('[data-live-demo-state="done"]').wait_for(state="visible", timeout=45_000)
+                            demo_text = page.locator("#live-demo").inner_text()
+                            assert "1-in-32" in demo_text and "Valid proof" in demo_text, f"Unexpected 1-click demo text: {demo_text}"
                         en_expected = ["Open the app", "Try Zero-Wallet Tour", "Try Zero-Wallet Tour", "Try a round", "Open the app", "Open the app"]
                         id_expected = ["Buka aplikasi", "Coba Tur Tanpa Dompet", "Coba Tur Tanpa Dompet", "Coba satu putaran", "Buka aplikasi", "Buka aplikasi"]
                         app_texts = page.eval_on_selector_all('a[href="/app"]', "els => els.map(e => e.textContent.trim())")

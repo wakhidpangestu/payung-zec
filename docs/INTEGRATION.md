@@ -11,17 +11,16 @@ For wallets and apps that want to sell a week of ZEC price protection, paid in Z
 
 ## Try it in one minute
 
-Needs Node.js 22.18 or newer. No key, no wallet.
+Needs Node.js 22.18 or newer. No key, no wallet, no watcher server.
 
 ```
 git clone https://github.com/wakhidpangestu/payung-zec
 cd payung-zec/web
 npm install
-npm run example            # new ticket code, its Zcash address, the price
-npm run example -- --wait  # the same, then waits until you have paid and the ticket exists
+npm run example            # derives a ZecProofDesk P2SH order + runs live checkPayment() on BSC Testnet
 ```
 
-The code is [`web/examples/zec-ticket.ts`](../web/examples/zec-ticket.ts), about 50 lines. The steps below explain it. Free test ZEC: [jacknrose.co.uk/faucet-taz](https://jacknrose.co.uk/faucet-taz).
+The code is [`web/examples/zec-ticket.ts`](../web/examples/zec-ticket.ts), about 95 lines showing how any BNB Chain dApp can call `ZecProofDesk.depositHash()`, `ZcashHeaderChain.checkProofOfWork()`, and `ZecProofDesk.checkPayment()` / `buyWithZecProof()` trustlessly without a watcher server. Free test ZEC: [jacknrose.co.uk/faucet-taz](https://jacknrose.co.uk/faucet-taz).
 
 ## 1. Connect NoirWallet
 

@@ -1,5 +1,5 @@
 // Halaman aplikasi: satu tiket dari beli sampai cair, di BSC Testnet atau sebagai latihan.
-import type { Board, Batch } from "./chain.ts";
+import type { Board, Batch, DeskMode, ZcashProofInput } from "./chain.ts";
 import { deployment, proofDeployment, proofSourceLink, SCAN, short } from "./deployment.ts";
 import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
 import { COVER, payout, premium, presets, spot, today } from "./price.ts";
@@ -12,7 +12,7 @@ import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./u
 import { account, connectZcash, detectNoir, detail, isNo, noirPresence, noirVersion, onWallet, payTestZec, zcash } from "./wallet.ts";
 import { WalletError } from "./wallet-error.ts";
 import { explain, FAUCET, LOW_GAS, openWallet, ready } from "./wallet-dialog.ts";
-import { ask, checkRelay, relay, RelayError, type TicketState } from "./relay.ts";
+import { ask, checkRelay, fetchSpvSyncStatus, relay, RelayError, requestSpvHeaderBatch, type SpvSyncStatus, type TicketState } from "./relay.ts";
 import { depositAddress, NOIR_INSTALL_URL, TAZ_FAUCETS, zatsToZec, zcashPaymentUri, zcashTx } from "./zec.ts";
 import { getZcashTipHeight } from "./zcash-tx.ts";
 
@@ -23,6 +23,7 @@ const STORE = "payung-testnet-tickets";
 /** Tiket testnet yang diingat browser ini. Uangnya mainan, jadi boleh. Di jaringan utama cuma file yang menyimpan. */
 interface Saved {
   pool: string;
+  desk?: DeskMode;
   batch: number; // 0: alamat ZEC-nya sudah tampil, tiketnya belum jadi
   keys: string[];
   left: string[]; // belum diambil
@@ -34,7 +35,9 @@ interface Saved {
 function load(): Saved[] {
   try {
     const list = JSON.parse(localStorage.getItem(STORE) ?? "[]") as Saved[];
-    return list.filter((s) => s.pool === deployment?.contracts.PayungPool.address);
+    const mainPool = deployment?.contracts.PayungPool.address;
+    const spvPool = proofDeployment?.contracts.PayungPool.address;
+    return list.filter((s) => s.pool === mainPool || (spvPool && s.pool === spvPool));
   } catch {
     return [];
   }
@@ -70,12 +73,30 @@ export function startApp() {
   let sentTo = new Set<string>();
   let news = ""; // kabar baik di bawah tombol
   let withZec = false; // bayar lewat langkah ZEC
+  let checkoutDesk: DeskMode = "zecdesk";
   let deposit: { address: string; zec: string; salt: string; proofAddress?: string } | "asking" | "none" | null = null; // alamat setor pesanan ini
+  let spvSyncInfo: SpvSyncStatus | null = null;
+  let spvHeaderCalldata: { calldata: string; fromHeight: number; toHeight: number; count: number; to: string } | null = null;
+  let spvReadyProof: { proof: ZcashProofInput; zcashTx: string; blockHeight: number; calldata?: string; to: string } | null = null;
+  let spvCheckFeedback: { ok: boolean; text: string } | null = null;
   let ownWallet = false; // kirim klaim dari dompet sendiri, bukan lewat server
   let zecTx = "";
   let reopened = false; // pesanan ZEC lama yang dibuka lagi, mungkin sudah dibayar
   let saved = load();
   let open = false; // halaman aplikasi sedang terlihat
+
+  function setCheckoutDesk(next: DeskMode) {
+    if (checkoutDesk === next) return;
+    checkoutDesk = next;
+    driver.setDesk?.(next);
+    deposit = null;
+    spvHeaderCalldata = null;
+    spvReadyProof = null;
+    spvCheckFeedback = null;
+    seen = "";
+    problem = "";
+    void board();
+  }
 
   const ratio = () => {
     const w = crash ? presets.crash : presets.calm;
@@ -225,8 +246,21 @@ export function startApp() {
           ? say("That is a practice ticket. Switch to Practice at the top.", "Itu tiket latihan. Pindah ke Latihan di atas.")
           : say("That is a testnet ticket. Switch to BSC Testnet at the top.", "Itu tiket testnet. Pindah ke BSC Testnet di atas."));
       told(say("Looking for your batch", "Nyari rombongan lu"));
-      const batch = await driver.find(commitments, file.tickets);
-      if (!batch && !relay().zec) return fail("belum dibeli", say("These tickets were never paid for.", "Tiket ini belum pernah dibayar."));
+      const knownSaved = saved.find((s) => s.keys[0] === file.tickets[0]);
+      if (knownSaved?.desk) setCheckoutDesk(knownSaved.desk);
+      let batch = await driver.find(commitments, file.tickets);
+      if (!batch && proofDeployment && live) {
+        const altDesk: DeskMode = checkoutDesk === "spv" ? "zecdesk" : "spv";
+        driver.setDesk?.(altDesk);
+        const altBatch = await driver.find(commitments, file.tickets);
+        if (altBatch) {
+          setCheckoutDesk(altDesk);
+          batch = altBatch;
+        } else {
+          driver.setDesk?.(checkoutDesk);
+        }
+      }
+      if (!batch && !relay().zec && !relay().spv) return fail("belum dibeli", say("These tickets were never paid for.", "Tiket ini belum pernah dibayar."));
       keys = file.tickets;
       mine = commitments;
       if (!batch) {
@@ -246,9 +280,13 @@ export function startApp() {
     }
   }
 
-  function remember(x: Pick<Saved, "batch" | "left" | "buyer" | "tx" | "zec" | "sentAt">) {
+  function remember(x: Pick<Saved, "batch" | "left" | "buyer" | "tx" | "zec" | "sentAt" | "desk">) {
     const before = saved.find((s) => s.keys[0] === keys[0]);
-    ticket = { pool: deployment?.contracts.PayungPool.address ?? "", keys, ...before, ...x };
+    const activeDesk = x.desk ?? before?.desk ?? checkoutDesk;
+    const activePool = (activeDesk === "spv" && proofDeployment
+      ? proofDeployment.contracts.PayungPool.address
+      : deployment?.contracts.PayungPool.address) ?? "";
+    ticket = { pool: activePool, desk: activeDesk, keys, ...before, ...x };
     if (!live) return;
     saved = [ticket, ...saved.filter((s) => s.keys[0] !== keys[0])];
     keep(saved);
@@ -257,7 +295,9 @@ export function startApp() {
   /** Buka lagi langkah bayar ZEC untuk tiket yang sudah punya alamat setor. */
   function awaitZec() {
     ticket = deposit = null;
-    zecTx = pendingZec(saved.find((s) => s.keys[0] === keys[0]), Date.now());
+    const prev = saved.find((s) => s.keys[0] === keys[0]);
+    if (prev?.desk) setCheckoutDesk(prev.desk);
+    zecTx = pendingZec(prev, Date.now());
     reopened = true;
     withZec = true;
     pack = Math.max(0, PACKS.indexOf(keys.length));
@@ -286,13 +326,14 @@ export function startApp() {
   /** Minta alamat setor pesanan ini langsung ke kontrak, bukan ke server. */
   async function askDeposit() {
     if (deposit && typeof deposit === "object") {
-      if (relay().zec) void watchZec();
+      if (checkoutDesk === "spv" ? (relay().spv || Boolean(proofDeployment)) : relay().zec) void watchZec();
       return;
     }
     if (deposit) return;
     deposit = "asking";
     const asked = mine;
-    const got = await import("./chain.ts").then((c) => c.zecDeposit(asked)).then(
+    const mode = checkoutDesk;
+    const got = await import("./chain.ts").then((c) => c.zecDeposit(asked, mode)).then(
       (d) => ({
         address: depositAddress(d.hash),
         zec: zatsToZec(d.zats),
@@ -301,13 +342,100 @@ export function startApp() {
       }),
       (e) => (console.warn(e), "none" as const),
     );
-    if (mine !== asked) return;
+    if (mine !== asked || checkoutDesk !== mode) return;
     deposit = got;
+    if (mode === "spv") {
+      void fetchSpvSyncStatus().then((s) => {
+        if (s && checkoutDesk === "spv") {
+          spvSyncInfo = s;
+          if (step === "pay" && !busy) keepFocus(root, draw);
+        }
+      });
+    }
     if (step === "pay" && !busy) keepFocus(root, draw);
     if (got === "none") return;
     // Dicatat sebelum dibayar, supaya kodenya masih ada kalau halamannya tertutup setelah ZEC dikirim.
-    if (step === "pay" && withZec && !ticket) remember({ batch: 0, left: keys });
-    if (relay().zec) void watchZec();
+    if (step === "pay" && withZec && !ticket) remember({ batch: 0, left: keys, desk: mode });
+    if (mode === "spv" ? (relay().spv || relay().zec) : relay().zec) void watchZec();
+  }
+
+  async function syncSpvHeaders() {
+    told(say("Fetching 1,487-byte Zcash headers via /api/spv-sync...", "Mengambil header Zcash 1.487 byte lewat /api/spv-sync..."));
+    try {
+      const res = await requestSpvHeaderBatch({ maxBlocks: 5 });
+      if (res.upToDate) {
+        spvSyncInfo = await fetchSpvSyncStatus();
+        busy = problem = "";
+        news = say("ZcashHeaderChain is already up to date with the Zcash Testnet tip.", "ZcashHeaderChain sudah sama dengan ujung Zcash Testnet.");
+        draw();
+        return;
+      }
+      if (res.calldata && res.to && res.fromHeight && res.toHeight) {
+        spvHeaderCalldata = {
+          calldata: res.calldata,
+          fromHeight: res.fromHeight,
+          toHeight: res.toHeight,
+          count: res.count ?? 1,
+          to: res.to,
+        };
+        if (ready() && account) {
+          told(say(`Submitting ${spvHeaderCalldata.count} headers (${spvHeaderCalldata.fromHeight}..${spvHeaderCalldata.toHeight}) to ZcashHeaderChain...`, `Mengirim ${spvHeaderCalldata.count} header (${spvHeaderCalldata.fromHeight}..${spvHeaderCalldata.toHeight}) ke ZcashHeaderChain...`));
+          const rawHex = `0x${res.calldata.slice(10 + 128).slice(0, spvHeaderCalldata.count * 1487 * 2)}` as `0x${string}`;
+          const chainMod = await import("./chain.ts");
+          const txHash = await chainMod.submitZcashHeaders({ address: account.address, provider: account.from.provider }, rawHex, (stage) =>
+            told(stage === "sign" ? say("Confirm ZcashHeaderChain.submit in your wallet", "Konfirmasi ZcashHeaderChain.submit di dompet lu") : say("Header batch sent. Waiting for confirmation...", "Batch header terkirim. Menunggu konfirmasi...")));
+          spvSyncInfo = await fetchSpvSyncStatus();
+          busy = problem = "";
+          news = say(`Synced headers ${spvHeaderCalldata.fromHeight}..${spvHeaderCalldata.toHeight} (${short(txHash)}).`, `Header ${spvHeaderCalldata.fromHeight}..${spvHeaderCalldata.toHeight} tersinkron (${short(txHash)}).`);
+          draw();
+          return;
+        }
+      }
+      busy = problem = "";
+      news = say("Header batch calldata ready. Connect a BSC Testnet wallet to submit permissionlessly.", "Calldata batch header siap. Sambungkan dompet BSC Testnet untuk mengirim tanpa izin.");
+      draw();
+    } catch (e) {
+      fail(e, why(e, say("Could not fetch or submit Zcash headers. Try again.", "Gagal mengambil atau mengirim header Zcash. Coba lagi.")));
+    }
+  }
+
+  async function submitSpvBuyFromWallet() {
+    if (!spvReadyProof) return;
+    if (!ready() || !account) return openWallet(() => void submitSpvBuyFromWallet());
+    told(say("Checking proof and submitting ZecProofDesk.buyWithZecProof...", "Memeriksa bukti dan mengirim ZecProofDesk.buyWithZecProof..."));
+    try {
+      const chainMod = await import("./chain.ts");
+      const res = await chainMod.buyWithZecProof(
+        { address: account.address, provider: account.from.provider },
+        mine,
+        spvReadyProof.proof,
+        (stage) => told(stage === "sign" ? say("Confirm buyWithZecProof in your wallet", "Konfirmasi buyWithZecProof di dompet lu") : say("Submitted buyWithZecProof. Waiting for BSC Testnet...", "buyWithZecProof terkirim. Menunggu BSC Testnet...")),
+      );
+      remember({ batch: res.batch, left: keys, tx: res.tx, zec: (res.zcashTx?.slice(2) || spvReadyProof.zcashTx || zecTx) || undefined, desk: "spv" });
+      resume();
+      void board();
+    } catch (e) {
+      fail(e, why(e, say("buyWithZecProof failed. Check header confirmations and payment amount.", "buyWithZecProof gagal. Cek konfirmasi header dan jumlah pembayaran.")));
+    }
+  }
+
+  async function testSpvCheckPaymentLive() {
+    told(say("Running ZecProofDesk.checkPayment() & Equihash PoW check via eth_call...", "Menjalankan ZecProofDesk.checkPayment() & cek PoW Equihash lewat eth_call..."));
+    try {
+      const res = await verifyLiveSpvProof();
+      spvCheckFeedback = {
+        ok: res.equihashValid && res.shielded,
+        text: say(
+          `Verified live on ZecProofDesk: Equihash(${res.headerBytes}B) = ${res.equihashValid}, fromShieldedPool(NO_INPUTS) = ${res.matchesNoInputs}, ${res.zec} TAZ in block ${num(res.blockHeight)} (${res.blockConfirmations} confs).`,
+          `Terverifikasi di ZecProofDesk: Equihash(${res.headerBytes}B) = ${res.equihashValid}, fromShieldedPool(NO_INPUTS) = ${res.matchesNoInputs}, ${res.zec} TAZ di blok ${num(res.blockHeight)} (${res.blockConfirmations} konf).`,
+        ),
+      };
+      busy = problem = "";
+      draw();
+    } catch (e) {
+      spvCheckFeedback = { ok: false, text: say("BSC Testnet RPC did not answer. Try again.", "RPC BSC Testnet tidak menjawab. Coba lagi.") };
+      fail(e, spvCheckFeedback.text);
+    }
   }
   /** Payung yang membayar, buat orang yang tidak punya dompet Zcash. Sesudah ini jalurnya sama dengan pembayaran sendiri. */
   async function payDemo() {
@@ -363,29 +491,51 @@ export function startApp() {
   let seen = ""; // kabar terakhir, ditulis di layar bayar
   async function watchZec() {
     const asked = mine;
+    const mode = checkoutDesk;
     if (watched === asked) return;
     watched = asked;
-    const still = () => live && step === "pay" && withZec && mine === asked;
+    const still = () => live && step === "pay" && withZec && mine === asked && checkoutDesk === mode;
     while (still()) {
-      if (await lookForZec(asked, still)) break;
+      if (await lookForZec(asked, still, mode)) break;
       await new Promise((r) => setTimeout(r, document.hidden ? 20_000 : 8000));
     }
     if (watched === asked) watched = null;
   }
   /** Satu kali tanya. Benar kalau tiketnya sudah jadi. */
-  async function lookForZec(asked: string[], still: () => boolean): Promise<boolean> {
+  async function lookForZec(asked: string[], still: () => boolean, mode: DeskMode = checkoutDesk): Promise<boolean> {
     try {
-      const r = await ask<TicketState>("ticket", { commitments: asked });
+      const r = await ask<TicketState>("ticket", { commitments: asked, desk: mode, broadcast: mode === "zecdesk" ? true : !ready() });
       if (!still()) return false;
       if (r.state === "ticket") {
+        driver.setDesk?.(mode);
         const batch = r.batch ?? (await driver.find(asked, keys));
         if (!still()) return false;
         if (batch) {
-          remember({ batch, left: keys, tx: r.tx, zec: r.zcashTx || zecTx || undefined });
+          remember({ batch, left: keys, tx: r.tx, zec: r.zcashTx || zecTx || undefined, desk: mode });
           resume();
           void board();
           return true;
         }
+      }
+      if (r.state === "needs_headers") {
+        if (!zecTx) zecTx = r.zcashTx;
+        spvReadyProof = { proof: r.proof, zcashTx: r.zcashTx, blockHeight: r.blockHeight, to: r.to };
+        note(say(
+          `Shielded ZEC confirmed at block ${num(r.blockHeight)}. ZcashHeaderChain has ${r.headerConfirmations}/${r.needed} confirmations; sync headers below to mint via buyWithZecProof.`,
+          `ZEC privat terkonfirmasi di blok ${num(r.blockHeight)}. ZcashHeaderChain baru punya ${r.headerConfirmations}/${r.needed} konfirmasi; sinkronkan header di bawah untuk mint lewat buyWithZecProof.`,
+        ));
+        if (!busy) keepFocus(root, draw);
+        return false;
+      }
+      if (r.state === "proof_ready") {
+        if (!zecTx) zecTx = r.zcashTx;
+        spvReadyProof = { proof: r.proof, zcashTx: r.zcashTx, blockHeight: r.blockHeight, calldata: r.calldata, to: r.to };
+        note(say(
+          `SPV proof ready for Zcash block ${num(r.blockHeight)}. Submit ZecProofDesk.buyWithZecProof from your wallet below.`,
+          `Bukti SPV siap untuk blok Zcash ${num(r.blockHeight)}. Kirim ZecProofDesk.buyWithZecProof dari dompet lu di bawah.`,
+        ));
+        if (!busy) keepFocus(root, draw);
+        return false;
       }
       // Sudah dibayar, jadi tombol bayarnya tidak ditawarkan lagi.
       if (r.state === "confirming" && !zecTx) (zecTx = r.zcashTx), !busy && keepFocus(root, draw);
@@ -669,6 +819,20 @@ export function startApp() {
           el("div", { className: "noir-meta" }, el("div", { className: "row" }, el("b", {}, "NoirWallet"), noirBadge), el("small", {}, noirDetail))),
         el("div", { className: "actions" }, ...noirActions));
 
+      const deskSeg = proofDeployment
+        ? el("div", { className: "seg", role: "radiogroup", ariaLabel: say("ZEC checkout path", "Jalur checkout ZEC") })
+        : null;
+      if (deskSeg) {
+        queueMicrotask(() => segmented(deskSeg, () => [
+          say("ZecDesk (3-block)", "ZecDesk (3 blok)"),
+          say("ZecProofDesk (SPV)", "ZecProofDesk (SPV)"),
+        ], (i) => {
+          setCheckoutDesk(i === 1 ? "spv" : "zecdesk");
+          draw();
+          root.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+        }, checkoutDesk === "spv" ? 1 : 0));
+      }
+
       const noirBtn = (main: boolean) => {
         const b = button(say("Pay with NoirWallet", "Bayar pakai NoirWallet"), payZec, main);
         if (noirMainnet) b.disabled = true;
@@ -676,9 +840,34 @@ export function startApp() {
       };
       const demoBtn = (main: boolean) => button(say("No wallet? Payung pays", "Dibayarin Payung aja"), payDemo, main);
 
+      const isSpv = checkoutDesk === "spv" && Boolean(proofDeployment);
+      const allowDemo = !isSpv && free && relayOn;
       const payButtons: HTMLElement[] = noirInstalled
-        ? [noirBtn(true), ...(free && relayOn ? [demoBtn(false)] : [])]
-        : (free && relayOn ? [demoBtn(true)] : []);
+        ? [noirBtn(true), ...(allowDemo ? [demoBtn(false)] : [])]
+        : (allowDemo ? [demoBtn(true)] : []);
+
+      const spvCheckoutCard = isSpv ? el("div", { className: "noir-card spv-checkout-card", "data-spv-checkout": "true" },
+        el("div", { className: "row between" },
+          el("b", {}, say("Trustless SPV Path: ZecProofDesk.buyWithZecProof", "Jalur SPV Tanpa Server: ZecProofDesk.buyWithZecProof")),
+          el("span", { className: "badge good" }, say("6 Zcash confs · Zero Server Sig", "6 konf Zcash · Tanpa Tanda Tangan Server"))),
+        el("p", { className: "note" }, say(
+          "Your payment targets ZecProofDesk's deterministic P2SH address. After 6 Zcash confirmations and header sync on ZcashHeaderChain, anyone (or your connected BNB wallet) can call buyWithZecProof(order, proof) trustlessly.",
+          "Pembayaran menuju alamat P2SH deterministik ZecProofDesk. Setelah 6 konfirmasi Zcash dan sinkron header di ZcashHeaderChain, siapa pun (atau dompet BNB lu) dapat memanggil buyWithZecProof(order, proof) tanpa server.",
+        )),
+        el("dl", { className: "facts small" },
+          row(say("ZcashHeaderChain tip", "Ujung ZcashHeaderChain"), spvSyncInfo ? num(spvSyncInfo.onChainTipHeight) : "…"),
+          row(say("Live Zcash Testnet tip", "Ujung Zcash Testnet langsung"), spvSyncInfo ? num(spvSyncInfo.zcashNetworkTipHeight) : "…"),
+          row(say("Blocks behind", "Blok tertinggal"), spvSyncInfo ? num(spvSyncInfo.blocksBehind) : "…")),
+        el("div", { className: "actions" },
+          ...(spvReadyProof?.calldata ? [button(say("Submit buyWithZecProof (Wallet)", "Kirim buyWithZecProof (Dompet)"), () => void submitSpvBuyFromWallet(), true)] : []),
+          button(say("Sync header batch (/api/spv-sync)", "Sinkron batch header (/api/spv-sync)"), () => void syncSpvHeaders(), false),
+          button(say("Check ZecProofDesk.checkPayment live", "Cek ZecProofDesk.checkPayment langsung"), () => void testSpvCheckPaymentLive(), false)),
+        ...(spvHeaderCalldata ? [el("p", { className: "note" }, say(
+          `Prepared ${spvHeaderCalldata.count} headers (${spvHeaderCalldata.fromHeight}..${spvHeaderCalldata.toHeight}) -> ${short(spvHeaderCalldata.to)}.`,
+          `Siap ${spvHeaderCalldata.count} header (${spvHeaderCalldata.fromHeight}..${spvHeaderCalldata.toHeight}) -> ${short(spvHeaderCalldata.to)}.`,
+        ))] : []),
+        ...(spvCheckFeedback ? [el("p", { className: spvCheckFeedback.ok ? "note good" : "note bad", role: "status" }, spvCheckFeedback.text)] : []),
+      ) : null;
 
       const qrBox = !zecTx && to_ ? (() => {
         const wrap = el("div", { className: "qr-row", "data-zcash-uri": uri });
@@ -698,15 +887,17 @@ export function startApp() {
 
       return [
         title(zecTx ? say("Test ZEC sent.", "ZEC mainan terkirim.") : noirInstalled ? say("Pay from your shielded ZEC.", "Bayar dari ZEC privat lu.") : say("Pay with test ZEC.", "Bayar pakai ZEC mainan.")),
-        ...(zecTx ? [] : [seg]),
+        ...(zecTx ? [] : [seg, ...(deskSeg ? [deskSeg] : [])]),
         noirCard,
+        ...(spvCheckoutCard ? [spvCheckoutCard] : []),
         ...(noirMainnet ? [p(say("NoirWallet is on Mainnet, so sending is disabled. Open NoirWallet Settings, Developer Settings, enable Testnet Mode, then unlock again.", "NoirWallet lagi di Mainnet, jadi kirim dimatikan. Buka Settings NoirWallet, Developer Settings, nyalakan Testnet Mode, lalu buka kunci lagi."), "bad")] : []),
         el("dl", { className: "facts small" },
+          row(say("Checkout contract", "Kontrak checkout"), isSpv ? say("ZecProofDesk (Trustless SPV)", "ZecProofDesk (SPV Tanpa Server)") : say("ZecDesk (3-block fast-demo)", "ZecDesk (demo cepat 3 blok)")),
           row(say("Ticket price", "Harga tiket"), usd(cost(), 2)),
           row(say("Send exactly", "Kirim persis"), to_ ? `${to_.zec} TAZ` : "…"),
           row(say("Order deposit address", "Alamat setor pesanan"), to_ ? el("code", { title: to_.address }, short(to_.address)) : "…"),
           row(say("On-chain order binding", "Pengikat pesanan on-chain"), to_ ? el("code", { title: to_.salt }, short(to_.salt)) : "…"),
-          ...(to_?.proofAddress ? [row(say("Trustless SPV address (ZecProofDesk)", "Alamat SPV tanpa server (ZecProofDesk)"), el("code", { title: to_.proofAddress }, short(to_.proofAddress)))] : []),
+          ...(!isSpv && to_?.proofAddress ? [row(say("Trustless SPV address (ZecProofDesk)", "Alamat SPV tanpa server (ZecProofDesk)"), el("code", { title: to_.proofAddress }, short(to_.proofAddress)))] : []),
           ...(zcash?.test && zcash.balance ? [row(say("Your shielded balance", "Saldo privat lu"), `${zcash.balance} TAZ`)] : [])),
         ...(deposit === "none" ? [p(say("The contract could not be read, so there is no address yet.", "Kontraknya gagal dibaca, jadi alamatnya belum ada."), "bad"), actions(button(say("Try again", "Coba lagi"), () => { deposit = null; draw(); }))]
           : [
@@ -884,7 +1075,7 @@ export function startApp() {
     clearTimeout(boardTimer);
     if (!deployment || !open || !live) return;
     try {
-      state = await (await import("./chain.ts")).getBoard();
+      state = await (await import("./chain.ts")).getBoard(6, checkoutDesk);
       $("board").classList.remove("off");
     } catch (e) {
       console.warn(e);
@@ -976,6 +1167,7 @@ export function startApp() {
         if (busy) return;
         keys = s.keys;
         ticket = s;
+        setCheckoutDesk(s.desk ?? (s.pool === proofDeployment?.contracts.PayungPool.address ? "spv" : "zecdesk"));
         try {
           mine = (await work("open", { keys })).commitments;
         } catch {
@@ -1077,7 +1269,7 @@ export function startApp() {
     live = next;
     document.documentElement.classList.toggle("live", live);
     try {
-      driver = live ? await testnetDriver() : practiceDriver();
+      driver = live ? await testnetDriver(checkoutDesk) : practiceDriver();
     } catch (e) {
       console.warn(e);
       live = false;
