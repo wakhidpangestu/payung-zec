@@ -1,9 +1,10 @@
-// Halaman bukti (/proof): tiap baris diperiksa langsung dari browser pembaca, plus pemeriksa SPV ZcashHeaderChain + ZecProofDesk.
+// Halaman bukti (/proof): ZecProofDesk SPV sebagai pemeriksa utama tanpa server, plus 12 pemeriksaan langsung dari browser.
 import { proofDeployment, proofSourceLink, SCAN, short } from "./deployment.ts";
 import { checks, checkZec, proofChecks, zecChecks, type Check, type Finding } from "./evidence.ts";
 import { readCanonicalHeader, readSpvSummary, verifyLiveSpvProof, type SpvHeaderInfo, type SpvLiveVerification, type SpvSummary } from "./spv.ts";
+import { createSpvBreakdownView } from "./spv-ui.ts";
 import { $, el, lang, num, render, say } from "./ui.ts";
-import { zcashTx } from "./zec.ts";
+import { getZcashTipHeight } from "./zcash-tx.ts";
 
 const REPO = "https://github.com/wakhidpangestu/payung-zec";
 type Row = Check & { state: "idle" | "busy" | "done" | "down"; found?: Finding };
@@ -15,7 +16,7 @@ const out = (url: string, name: string) => el("a", { className: "tx", href: url,
 /** Kalimat hasil. Di bahasa Indonesia koma jadi tanda desimal. */
 const words = (f: Finding) => (lang() === "id" ? f.text[1].replace(/(\d)\.(\d)/g, "$1,$2") : f.text[0]);
 const links = (f?: Finding) => (f?.links?.length ? [el("p", { className: "go" }, ...f.links.map((l) => out(l.url, say(...l.name))))] : []);
-const fmtUtc = (sec: number) => (sec ? new Date(sec * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "–");
+const fmtUtc = (sec: number) => (sec ? new Date(sec * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "-");
 
 function line(r: Row) {
   const ok = r.found?.ok;
@@ -70,19 +71,26 @@ export function showProof() {
   };
   again.onclick = () => void run();
 
-  // Interactive ZecProofDesk + ZcashHeaderChain SPV inspector
+  // Primary Trustless SPV Verifier: ZecProofDesk + ZcashHeaderChain
   const spvBox = el("div", { className: "spv-explorer", id: "spv-explorer" });
   let spvSummary: SpvSummary | "busy" | "down" | null = null;
+  let networkTip: number | null = null;
   let inspectedHeader: SpvHeaderInfo | "busy" | "down" | null = null;
   let liveProof: SpvLiveVerification | "busy" | "down" | null = null;
   let heightValue = String(proofDeployment?.round.zcashBlock ?? 4784084);
+  const renderBreakdown = createSpvBreakdownView();
 
-  const loadSpvSummary = async () => {
+  const loadSpvSummary = async (refresh = false) => {
     if (!proofDeployment) return;
     spvSummary = "busy";
     drawSpv();
-    spvSummary = await readSpvSummary().catch((e) => (console.warn(e), "down" as const));
-    if (spvSummary && typeof spvSummary === "object" && !inspectedHeader) {
+    const [summaryRes, netRes] = await Promise.all([
+      readSpvSummary(refresh).catch((e) => (console.warn(e), "down" as const)),
+      getZcashTipHeight().catch(() => null),
+    ]);
+    spvSummary = summaryRes;
+    if (netRes) networkTip = netRes;
+    if (spvSummary && typeof spvSummary === "object" && (!inspectedHeader || refresh)) {
       inspectedHeader = spvSummary.paymentBlock;
       heightValue = String(spvSummary.paymentBlock.height);
     }
@@ -145,6 +153,13 @@ export function showProof() {
       onclick: () => void runLiveProof(),
     }, liveProof === "busy" ? say("Running EVM verification…", "Menjalankan verifikasi EVM…") : say("Verify Equihash + shielded payment live", "Verifikasi Equihash + pembayaran privat langsung"));
 
+    const refreshTipBtn = el("button", {
+      type: "button",
+      className: "pill glass spv-pill",
+      disabled: spvSummary === "busy",
+      onclick: () => void loadSpvSummary(true),
+    }, spvSummary === "busy" ? say("Syncing...", "Memuat...") : say("Refresh live tips", "Segarkan ujung rantai"));
+
     spvBox.replaceChildren(
       el("div", { className: "spv-grid" },
         el("div", { className: "glass spv-card" },
@@ -154,9 +169,11 @@ export function showProof() {
           el("dl", { className: "facts small" },
             fact(say("Checkpoint height", "Tinggi titik awal"), s ? num(s.checkpointHeight) : num(proofDeployment.checkpoint)),
             fact(say("Canonical tip height", "Tinggi ujung kanonik"), s ? num(s.tipHeight) : "…"),
+            fact(say("Live Zcash Testnet tip", "Ujung Zcash Testnet saat ini"), networkTip ? num(networkTip) : "…"),
             fact(say("Verified Equihash headers", "Header Equihash terverifikasi"), s ? `${num(s.verifiedHeaders)} (EIP-152 BLAKE2F)` : "…", s ? "good" : ""),
             fact(say("Payment block depth", "Kedalaman blok bayar"), s ? `${s.paymentBlock.confirmations} / ${s.requiredConfirmations} ${say("confirmations", "konfirmasi")}` : "…", s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""),
             fact(say("Difficulty window", "Jendela kesulitan"), s ? `${s.window} ${say("blocks", "blok")} · ${s.spacing}s` : "…")),
+          el("div", { className: "actions" }, refreshTipBtn),
           el("p", { className: "go" },
             out(proofSourceLink("ZcashHeaderChain")!, "ZcashHeaderChain (Sourcify)"),
             out(`${SCAN}/address/${proofDeployment.contracts.ZcashHeaderChain.address}`, "BscScan"),
@@ -185,49 +202,39 @@ export function showProof() {
       el("div", { className: "glass spv-card spv-verify-card" },
         el("div", { className: "row between" },
           el("div", {},
+            el("span", { className: "badge good" }, say("Primary Trustless Verifier", "Pemeriksa Utama Tanpa Server")),
             el("h3", {}, say("Live ZecProofDesk SPV verification", "Verifikasi SPV ZecProofDesk langsung")),
             el("p", { className: "note" }, say(
-              "Decodes the real buyWithZecProof transaction from BSC Testnet and calls both ZcashHeaderChain.checkProofOfWork and ZecProofDesk.checkPayment live inside the EVM (read-only, no wallet).",
-              "Membaca calldata transaksi buyWithZecProof asli dari BSC Testnet lalu memanggil ZcashHeaderChain.checkProofOfWork dan ZecProofDesk.checkPayment langsung di EVM (hanya baca, tanpa dompet)."
+              "Decodes the real buyWithZecProof transaction from BSC Testnet, runs ZcashHeaderChain.checkProofOfWork (Equihash(200,9) via EIP-152 BLAKE2F) and ZecProofDesk.checkPayment (fromShieldedPool(NO_INPUTS)) live inside the EVM, and lets you inspect every proof field.",
+              "Membaca calldata transaksi buyWithZecProof asli dari BSC Testnet, menjalankan ZcashHeaderChain.checkProofOfWork (Equihash(200,9) lewat EIP-152 BLAKE2F) dan ZecProofDesk.checkPayment (fromShieldedPool(NO_INPUTS)) langsung di EVM, lalu menampilkan rincian tiap buktinya."
             ))),
           verifyBtn),
         ...(liveProof === "down" ? [el("p", { className: "status bad", role: "status" }, say("Could not reach BSC Testnet RPC. Try again.", "Gagal menghubungi RPC BSC Testnet. Coba lagi."))]
-          : v ? [el("div", { className: "spv-result", role: "status", "data-spv-verified": "true" },
-            el("dl", { className: "facts small" },
-              fact(say("Equihash(200,9) PoW", "PoW Equihash(200,9)"), v.equihashValid ? say(`Passed (${v.headerBytes}-byte header)`, `Lulus (header ${v.headerBytes} byte)`) : say("Failed", "Gagal"), v.equihashValid ? "good" : "bad"),
-              fact(say("Shielded source", "Sumber privat"), v.shielded ? say("Sapling / Orchard shielded pool (0 transparent inputs)", "Kolam privat Sapling / Orchard (0 masukan publik)") : say("Transparent", "Transparan"), v.shielded ? "good" : ""),
-              fact(say("Verified amount", "Jumlah terbukti"), `${v.zec} TAZ (${num(Number(v.zats))} zats)`),
-              fact(say("Order deposit address", "Alamat setor pesanan"), el("code", { title: v.depositAddress }, v.depositAddress)),
-              fact(say("Merkle inclusion", "Bukti Merkle"), say(`Block ${num(v.blockHeight)} · index ${v.txIndex} · path depth ${v.merkleDepth} · ${v.blockConfirmations} confs`, `Blok ${num(v.blockHeight)} · indeks ${v.txIndex} · kedalaman ${v.merkleDepth} · ${v.blockConfirmations} konf`))),
-            el("p", { className: "go" },
-              out(`${SCAN}/tx/${v.buyTx}`, say("buyWithZecProof tx", "Tx buyWithZecProof")),
-              out(zcashTx(v.zcashTx), say("Shielded Zcash tx", "Tx privat Zcash")),
-              out(`${SCAN}/tx/${proofDeployment.round.claim}`, say("ZK payout tx", "Tx pencairan ZK"))))]
-            : [])),
+          : v ? [renderBreakdown(v, { summary: s, networkTip, onRedraw: drawSpv })] : [])),
 
       el("div", { className: "compare-wrap" },
-        el("h3", {}, say("ZecDesk vs ZecProofDesk", "Perbandingan ZecDesk dan ZecProofDesk")),
+        el("h3", {}, say("Architecture & Trust Boundaries: ZecProofDesk vs ZecDesk", "Arsitektur & Batas Kepercayaan: ZecProofDesk vs ZecDesk")),
         el("table", {},
           el("tr", {},
             el("th", {}, say("Dimension", "Aspek")),
-            el("th", {}, say("ZecDesk (Live Site)", "ZecDesk (Situs Utama)")),
-            el("th", {}, say("ZecProofDesk (Trustless SPV)", "ZecProofDesk (SPV Tanpa Server)"))),
+            el("th", {}, say("ZecProofDesk (Trustless SPV)", "ZecProofDesk (SPV Tanpa Server)")),
+            el("th", {}, say("ZecDesk (Live Demo Watcher)", "ZecDesk (Pengawas Demo Aktif)"))),
           el("tr", {},
             el("td", {}, say("Payment check", "Pemeriksaan bayar")),
-            el("td", {}, say("Server watches Zcash node and signs attestation", "Server memantau node Zcash dan menandatangani konfirmasi")),
-            el("td", {}, say("Solidity verifies Equihash(200,9) headers + Merkle proof + shielded pool", "Solidity memeriksa header Equihash(200,9) + bukti Merkle + kolam privat"))),
+            el("td", {}, say("Solidity verifies Equihash(200,9) headers via BLAKE2F + Merkle proof + fromShieldedPool(NO_INPUTS)", "Solidity memeriksa header Equihash(200,9) lewat BLAKE2F + bukti Merkle + fromShieldedPool(NO_INPUTS)")),
+            el("td", {}, say("Server watches Zcash lightwalletd and signs paymentDigest attestation", "Server memantau lightwalletd Zcash dan menandatangani paymentDigest"))),
           el("tr", {},
             el("td", {}, say("Confirmations", "Konfirmasi")),
-            el("td", {}, say("3 Zcash blocks", "3 blok Zcash")),
-            el("td", {}, say("6 Zcash blocks on ZcashHeaderChain", "6 blok Zcash di ZcashHeaderChain"))),
+            el("td", {}, say("6 Zcash blocks on ZcashHeaderChain", "6 blok Zcash di ZcashHeaderChain")),
+            el("td", {}, say("3 Zcash blocks", "3 blok Zcash"))),
           el("tr", {},
             el("td", {}, say("Server trust", "Kepercayaan server")),
-            el("td", {}, say("Trusted to attest ZEC payment (cannot alter existing tickets or payouts)", "Dipercaya melapor bayar ZEC (tidak bisa ubah tiket atau pencairan)")),
-            el("td", {}, say("Zero server signature: anyone can submit headers and proofs", "Tanpa tanda tangan server: siapa pun boleh kirim header dan bukti"))),
+            el("td", {}, say("Zero server signature: anyone can relay headers (web/api/spv-sync) and proofs", "Tanpa tanda tangan server: siapa pun boleh mengirim header (web/api/spv-sync) dan bukti")),
+            el("td", {}, say("Trusted to attest ZEC payment (cannot touch locked reserves or settled payouts)", "Dipercaya melapor bayar ZEC (tidak bisa sentuh cadangan terkunci atau pencairan)"))),
           el("tr", {},
             el("td", {}, say("Status on BSC Testnet", "Status di BSC Testnet")),
-            el("td", {}, say("Active on /app (walletless + NoirWallet)", "Aktif di /app (tanpa dompet + NoirWallet)")),
-            el("td", {}, say("Deployed, Sourcify exact_match, real shielded round verified", "Terpasang, Sourcify exact_match, putaran privat asli terbukti"))))));
+            el("td", {}, say("Deployed, Sourcify exact_match, real shielded round verified", "Terpasang, Sourcify exact_match, putaran privat asli terbukti")),
+            el("td", {}, say("Active on /app (NoirWallet + ZIP-321 QR + walletless demo)", "Aktif di /app (NoirWallet + QR ZIP-321 + demo tanpa dompet)"))))));
   };
 
   const box = el("input", { id: "zec-tx", type: "text", autocomplete: "off", spellcheck: false, placeholder: "0x…" });
@@ -261,15 +268,23 @@ export function showProof() {
     box.setAttribute("aria-label", say("BSC Testnet transaction number", "Nomor transaksi BSC Testnet"));
     page.replaceChildren(
       el("div", { className: "head" },
-        el("div", {}, el("h1", { className: "page" }, say("Don’t take our word.", "Jangan percaya kami.")), sum), again),
-      list,
-      ...(proofDeployment ? [el("section", { className: "zec-check" },
-        el("h2", {}, say("Inspect trustless SPV live.", "Periksa SPV tanpa server langsung.")),
+        el("div", {},
+          el("span", { className: "badge good" }, say("No-Wallet Trustless Verifier", "Pemeriksa Tanpa Dompet & Tanpa Server")),
+          el("h1", { className: "page" }, say("Don’t take our word.", "Jangan percaya kami.")),
+          sum),
+        el("div", { className: "actions" },
+          again,
+          el("a", { className: "pill glass", href: "/app" }, say("Open /app Judge Tour", "Buka Tur Juri /app")))),
+      ...(proofDeployment ? [el("section", { className: "zec-check spv-primary-section" },
+        el("h2", {}, say("ZecProofDesk Trustless SPV Verifier", "Pemeriksa SPV Tanpa Server ZecProofDesk")),
         el("p", { className: "lead" }, say(
-          "Query ZcashHeaderChain block headers and re-run ZecProofDesk.checkPayment() directly against BSC Testnet RPC, with zero wallet and zero server.",
-          "Baca header blok di ZcashHeaderChain dan jalankan ulang ZecProofDesk.checkPayment() langsung ke RPC BSC Testnet, tanpa dompet dan tanpa server."
+          "Inspect live ZcashHeaderChain block headers, Equihash(200,9) + EIP-152 BLAKE2F verification steps, and ZcashTx.fromShieldedPool(NO_INPUTS) calldata directly against BSC Testnet RPC, with zero wallet and zero server.",
+          "Periksa header blok ZcashHeaderChain langsung, langkah verifikasi Equihash(200,9) + EIP-152 BLAKE2F, dan calldata ZcashTx.fromShieldedPool(NO_INPUTS) langsung ke RPC BSC Testnet, tanpa dompet dan tanpa server."
         )),
         spvBox)] : []),
+      el("section", { className: "zec-check" },
+        el("h2", {}, say("12 Automated On-Chain Checks", "12 Pemeriksaan Otomatis On-Chain")),
+        list),
       el("section", { className: "zec-check" },
         el("h2", {}, say("Follow a ZEC payment.", "Lacak pembayaran ZEC.")),
         el("p", { className: "lead" }, say(
@@ -289,7 +304,7 @@ export function showProof() {
         el("ul", { className: "gaps" },
           el("li", {}, say("Privacy in a crowd. We ran both rounds ourselves, and the ZEC round had a single ticket. They show that the contract works, not that strangers were hidden.", "Privasi di tengah orang banyak. Dua putaran ini kami jalankan sendiri, dan putaran ZEC cuma berisi satu tiket. Itu menunjukkan kontraknya jalan, bukan bahwa orang lain sudah tersembunyi.")),
           el("li", {}, say("Real money. The dollars, the ZEC and the price are pretend.", "Uang asli. Dolar, ZEC, dan harganya mainan.")),
-          el("li", {}, say("Payment without trust on the live site. Today the site uses ZecDesk, where our server confirms ZEC payments. ZecProofDesk (verified above) is deployed on BSC Testnet and already proved a real shielded payment on-chain without a server, but the site does not route to it yet because relaying every Zcash block header requires a dedicated relayer.", "Pembayaran tanpa percaya server di situs ini. Sekarang situs ini memakai ZecDesk, tempat server kami melaporkan pembayaran ZEC. ZecProofDesk (diverifikasi di atas) sudah terpasang di BSC Testnet dan sudah membuktikan pembayaran privat sungguhan di kontrak tanpa server, tapi situs ini belum memakainya karena pengiriman semua kepala blok Zcash butuh layanan relayer khusus.")))));
+          el("li", {}, say("Continuous header relayer on the live site. Today /app uses ZecDesk (3-block watcher) for low-latency demo UX while ZecProofDesk (verified above) proves shielded payments on-chain without a server; web/api/spv-sync.ts exposes a permissionless header sync helper for ZcashHeaderChain.", "Relayer header berkelanjutan di situs aktif. Saat ini /app memakai ZecDesk (pengawas 3 blok) untuk UX demo cepat sementara ZecProofDesk (diverifikasi di atas) membuktikan pembayaran privat di kontrak tanpa server; web/api/spv-sync.ts menyediakan helper sinkron header tanpa izin untuk ZcashHeaderChain.")))));
   });
   void run();
   void loadSpvSummary();

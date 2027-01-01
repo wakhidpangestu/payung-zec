@@ -4,7 +4,9 @@ import { deployment, proofDeployment, proofSourceLink, SCAN, short } from "./dep
 import { practiceDriver, testnetDriver, type Driver, type Paid, type Status } from "./drivers.ts";
 import { COVER, payout, premium, presets, spot, today } from "./price.ts";
 import { qrSvg } from "./qr.ts";
-import type { SpvLiveVerification, SpvSummary } from "./spv.ts";
+import { readSpvSummary, verifyLiveSpvProof, type SpvLiveVerification, type SpvSummary } from "./spv.ts";
+import { createSpvBreakdownView } from "./spv-ui.ts";
+import { mountJudgeTour } from "./judge-tour.ts";
 import { BackupError, keepBest, pendingZec, randomAddress, readBackup, work, writeBackup } from "./ticket.ts";
 import { $, el, keepFocus, num, percent, render, say, segmented, usd } from "./ui.ts";
 import { account, connectZcash, detectNoir, detail, isNo, noirPresence, noirVersion, onWallet, payTestZec, zcash } from "./wallet.ts";
@@ -12,6 +14,7 @@ import { WalletError } from "./wallet-error.ts";
 import { explain, FAUCET, LOW_GAS, openWallet, ready } from "./wallet-dialog.ts";
 import { ask, checkRelay, relay, RelayError, type TicketState } from "./relay.ts";
 import { depositAddress, NOIR_INSTALL_URL, TAZ_FAUCETS, zatsToZec, zcashPaymentUri, zcashTx } from "./zec.ts";
+import { getZcashTipHeight } from "./zcash-tx.ts";
 
 type Step = "choose" | "save" | "check" | "pay" | "wait" | "collect" | "done";
 const PACKS = [1, 5, 10];
@@ -561,11 +564,11 @@ export function startApp() {
 
   const cost = () => PACKS[pack]! * premium(today);
   const payPlain = (): (Node | string)[] => [
-    title(live ? say("One signature and you’re covered.", "Satu tanda tangan, langsung terlindungi.") : say("File works. Time to pay.", "Filenya aman. Tinggal bayar.")),
+    title(live ? say("Live Testnet mint, or switch to zero-wallet mode.", "Mint Live Testnet, atau pindah ke mode tanpa dompet.") : say("File works. Time to pay.", "Filenya aman. Tinggal bayar.")),
     p(live
-      ? say(`${PACKS[pack]} ${pack ? "tickets" : "ticket"} for ${usd(cost(), 2)} in test dollars. Only the public codes go on-chain. The secret codes stay here.`, `${PACKS[pack]} tiket seharga ${usd(cost(), 2)} dolar mainan. Yang masuk ke jaringan cuma kode publiknya. Kode rahasianya tetap di sini.`)
+      ? say(`${PACKS[pack]} ${pack ? "tickets" : "ticket"} for ${usd(cost(), 2)} in test dollars. Only the public codes go on-chain. No wallet or tBNB? Try the Zero-Wallet Tour above or switch to Practice mode.`, `${PACKS[pack]} tiket seharga ${usd(cost(), 2)} dolar mainan. Yang masuk ke jaringan cuma kode publiknya. Belum punya dompet atau tBNB? Coba Tur Tanpa Dompet di atas atau pindah ke mode Latihan.`)
       : say(`${usd(cost(), 2)}, about ${num(cost() / spot, 5)} ZEC. In practice mode nothing leaves your wallet.`, `${usd(cost(), 2)}, sekitar ${num(cost() / spot, 5)} ZEC. Di mode latihan nggak ada yang keluar dari dompet.`)),
-    ...signing(button(live ? (ready() ? say("Buy on testnet", "Beli di testnet") : say("Connect wallet and buy", "Sambungkan dompet lalu beli")) : say("Pretend to pay", "Pura-pura bayar"), () => withWallet(pay))),
+    ...signing(button(live ? (ready() ? say("Buy on testnet", "Beli di testnet") : say("Connect Wallet for Live Testnet", "Sambungkan Dompet untuk Live Testnet")) : say("Pretend to pay", "Pura-pura bayar"), () => withWallet(pay))),
   ];
   const views: Record<Step, () => (Node | string)[]> = {
     choose: () => {
@@ -576,10 +579,10 @@ export function startApp() {
         root.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
       }, pack));
       return [
-        title(say("How much ZEC should it cover?", "Mau lindungi ZEC berapa?")),
+        title(say("Live Testnet Ticket Builder", "Buat Tiket Live Testnet")),
         seg,
         p(say(`${usd(cost(), 2)} today. Pays up to ${usd(PACKS[pack]! * 30)}.`, `${usd(cost(), 2)} hari ini. Cair paling banyak ${usd(PACKS[pack]! * 30)}.`)),
-        p(live ? say("On testnet the contract gives you the test dollars. You only pay gas in free test BNB.", "Di testnet dolar mainannya dikasih kontrak. Lu cuma bayar gas pakai tBNB gratis.")
+        p(live ? say("Dual-path options: connect MetaMask for test dollars (only free test BNB for gas), choose Test ZEC (NoirWallet / ZIP-321 QR), or explore the Zero-Wallet Judge Tour above.", "Dua jalur pilihan: sambungkan MetaMask untuk dolar mainan (gas tBNB gratis), pilih ZEC mainan (NoirWallet / QR ZIP-321), atau jelajahi Tur Juri Tanpa Dompet di atas.")
           : say("Practice mode runs inside this page. No wallet needed.", "Mode latihan jalan di dalam halaman ini. Nggak perlu dompet."), "note"),
         actions(button(say("Make my tickets", "Bikin tiket gua"), makeTickets)),
         el("details", { open: Boolean(chosen) }, el("summary", {}, say("I already have a ticket file", "Gua sudah punya file tiket")), ...opener()),
@@ -1010,21 +1013,27 @@ export function startApp() {
   // -------------------------------------------------------------- trustless SPV board
 
   let spvSummary: SpvSummary | "loading" | "down" | null = null;
+  let spvNetworkTip: number | null = null;
   let spvProof: SpvLiveVerification | "busy" | "down" | null = null;
-  let spvOpen = false;
+  const renderBreakdown = createSpvBreakdownView();
   async function loadSpv() {
     if (!proofDeployment || !open || !live) return;
     if (spvSummary && spvSummary !== "down") return;
     spvSummary = "loading";
     drawSpv();
-    spvSummary = await import("./spv.ts").then((m) => m.readSpvSummary()).catch((e) => (console.warn(e), "down" as const));
+    const [summaryRes, netTip] = await Promise.all([
+      readSpvSummary().catch((e) => (console.warn(e), "down" as const)),
+      getZcashTipHeight().catch(() => null),
+    ]);
+    spvSummary = summaryRes;
+    if (netTip) spvNetworkTip = netTip;
     drawSpv();
   }
   async function runSpvCheck() {
     if (!proofDeployment || spvProof === "busy") return;
     spvProof = "busy";
     drawSpv();
-    spvProof = await import("./spv.ts").then((m) => m.verifyLiveSpvProof()).catch((e) => (console.warn(e), "down" as const));
+    spvProof = await verifyLiveSpvProof().catch((e) => (console.warn(e), "down" as const));
     drawSpv();
   }
   function drawSpv() {
@@ -1036,44 +1045,33 @@ export function startApp() {
     const checkBtn = el("button", { type: "button", className: "pill white", disabled: spvProof === "busy", onclick: () => void runSpvCheck() },
       spvProof === "busy" ? say("Verifying on BSC Testnet…", "Memeriksa di BSC Testnet…") : say("Verify live SPV proof", "Verifikasi bukti SPV langsung"));
     const summaryBadge = el("span", { className: `badge ${s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""}` },
-      s ? say(`${s.verifiedHeaders} headers verified`, `${s.verifiedHeaders} header terverifikasi`) : spvSummary === "down" ? say("RPC offline", "RPC offline") : say("Reading RPC…", "Membaca RPC…"));
-    const details = el("details", {
-      className: "glass spv-details",
-      open: spvOpen,
-      ontoggle: (e: Event) => (spvOpen = (e.target as HTMLDetailsElement).open),
-    },
-      el("summary", { className: "spv-summary" },
+      s ? say(`${s.verifiedHeaders} Equihash headers verified`, `${s.verifiedHeaders} header Equihash terverifikasi`) : spvSummary === "down" ? say("RPC offline", "RPC offline") : say("Reading RPC…", "Membaca RPC…"));
+    const card = el("div", { className: "glass spv-details spv-primary" },
+      el("div", { className: "spv-summary" },
         el("div", { className: "spv-summary-text" },
-          el("span", { className: "label" }, say("Technical proof (optional)", "Bukti teknis (opsional)")),
-          el("strong", {}, say("Verify Zcash payments directly on-chain (no server)", "Verifikasi pembayaran Zcash langsung di kontrak (tanpa server)")),
-          el("span", { className: "note" }, say("For developers and judges: inspect the live Zcash SPV light client deployed on BSC Testnet.", "Untuk pengembang dan juri: periksa light client SPV Zcash aktif di BSC Testnet."))),
+          el("span", { className: "badge good" }, say("Primary Trustless SPV Verifier", "Pemeriksa SPV Utama Tanpa Server")),
+          el("strong", {}, say("ZecProofDesk + ZcashHeaderChain (Equihash(200,9) + EIP-152 BLAKE2F)", "ZecProofDesk + ZcashHeaderChain (Equihash(200,9) + EIP-152 BLAKE2F)")),
+          el("span", { className: "note" }, say("Inspect live ZcashHeaderChain tip height, Equihash(200,9) PoW, and fromShieldedPool(NO_INPUTS) directly against BSC Testnet RPC (no wallet, no server).", "Periksa ujung ZcashHeaderChain langsung, PoW Equihash(200,9), dan fromShieldedPool(NO_INPUTS) langsung ke RPC BSC Testnet (tanpa dompet, tanpa server)."))),
         summaryBadge),
       el("div", { className: "spv-card-inner" },
-        p(say(
-          "The live checkout above uses ZecDesk (3 Zcash blocks, instant UX via relay). For zero server trust, Payung also deploys ZcashHeaderChain + ZecProofDesk on BSC Testnet: Solidity verifies Equihash(200,9) headers via EIP-152 BLAKE2F and proves Sapling/Orchard shielded payments on-chain.",
-          "Jalur bayar di atas memakai ZecDesk (3 blok Zcash, cepat lewat relayer). Tanpa percaya server, Payung juga memasang ZcashHeaderChain + ZecProofDesk di BSC Testnet: Solidity memeriksa header Equihash(200,9) lewat EIP-152 BLAKE2F dan membuktikan pembayaran privat Sapling/Orchard langsung di kontrak."
-        ), "note"),
         el("dl", { className: "facts small" },
           row(say("ZcashHeaderChain tip", "Ujung ZcashHeaderChain"), s ? num(s.tipHeight) : "…"),
+          row(say("Live Zcash Testnet tip", "Ujung Zcash Testnet langsung"), spvNetworkTip ? num(spvNetworkTip) : "…"),
           row(say("Checkpoint height", "Tinggi titik awal"), s ? num(s.checkpointHeight) : "…"),
           row(say("Verified shielded block", "Blok privat terverifikasi"), s ? `${num(s.paymentBlock.height)} (${s.paymentBlock.confirmations}/${s.requiredConfirmations} ${say("confs", "konf")})` : "…", s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""),
           row(say("SPV desk contract", "Kontrak meja SPV"), el("a", { className: "tx", href: proofSourceLink("ZecProofDesk")!, target: "_blank", rel: "noopener noreferrer" }, short(proofDeployment.contracts.ZecProofDesk.address)))),
         el("div", { className: "actions" },
           checkBtn,
-          el("a", { className: "pill glass", href: "/proof" }, say("Open full SPV inspector", "Buka pemeriksa SPV lengkap"))),
+          el("a", { className: "pill glass", href: "/proof" }, say("Open full /proof SPV inspector", "Buka pemeriksa SPV /proof lengkap"))),
         ...(spvProof === "down" ? [p(say("BSC Testnet RPC did not answer. Try again.", "RPC BSC Testnet nggak menjawab. Coba lagi."), "bad")] : []),
-        ...(verified ? [el("div", { className: "spv-result", role: "status" },
-          el("b", { className: "good" }, say("Verified live via BSC Testnet EVM eth_call (no wallet, no server)", "Terverifikasi langsung lewat eth_call EVM BSC Testnet (tanpa dompet, tanpa server)")),
-          el("dl", { className: "facts small" },
-            row(say("Equihash(200,9) PoW", "PoW Equihash(200,9)"), verified.equihashValid ? say(`Valid (${verified.headerBytes} B header)`, `Sah (header ${verified.headerBytes} B)`) : say("Invalid", "Tidak sah"), verified.equihashValid ? "good" : "bad"),
-            row(say("Shielded pool check", "Cek kolam privat"), verified.shielded ? say("Shielded (0 transparent inputs)", "Privat (0 masukan publik)") : say("Transparent", "Transparan"), verified.shielded ? "good" : ""),
-            row(say("Verified payment", "Pembayaran terbukti"), `${verified.zec} TAZ -> ${short(verified.depositAddress)}`),
-            row(say("Merkle inclusion", "Bukti Merkle"), say(`Block ${num(verified.blockHeight)} · depth ${verified.merkleDepth} · ${verified.blockConfirmations} confs`, `Blok ${num(verified.blockHeight)} · kedalaman ${verified.merkleDepth} · ${verified.blockConfirmations} konf`))),
-          el("div", { className: "go" },
-            tx(verified.buyTx, say("SPV ticket tx", "Tx tiket SPV")),
-            el("a", { className: "tx", href: zcashTx(verified.zcashTx), target: "_blank", rel: "noopener noreferrer" }, say("Shielded Zcash tx", "Tx privat Zcash"))))] : [])));
-    host.replaceChildren(details);
+        ...(verified ? [renderBreakdown(verified, { summary: s, networkTip: spvNetworkTip, onRedraw: drawSpv })] : [])));
+    host.replaceChildren(card);
   }
+
+  mountJudgeTour($("judge-tour"), () => {
+    root.scrollIntoView({ block: "center", behavior: "smooth" });
+    root.focus({ preventScroll: true });
+  });
 
   async function choose(next: boolean) {
     live = next;

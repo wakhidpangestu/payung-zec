@@ -144,13 +144,29 @@ def main():
         with sync_playwright() as p:
             browser = launch_browser(p)
 
-            # --- TEST 1: Fallback mode (NoirWallet NOT installed) + live SPV on /app ---
+            # --- TEST 1: Judge Tour + Fallback mode (NoirWallet NOT installed) + live SPV on /app ---
             ctx1 = browser.new_context(viewport={"width": 1440, "height": 900})
             page1 = ctx1.new_page()
             c_err1, p_err1 = [], []
             page1.on("console", lambda m: c_err1.append(m.text) if m.type == "error" else None)
             page1.on("pageerror", lambda e: p_err1.append(str(e)))
             mock_relay(page1)
+
+            page1.goto(f"{BASE}/app", wait_until="networkidle")
+            # Verify prominent 3-step Zero-Wallet Judge Tour at top of /app
+            tour = page1.locator("#judge-tour")
+            tour.wait_for(state="visible", timeout=15_000)
+            assert "Judge Tour (No Wallet Needed)" in tour.inner_text()
+            tour.get_by_role("button", name="Verify Step 1 on-chain").click()
+            page1.locator('[data-tour-result="1"]').wait_for(state="visible", timeout=25_000)
+            tour.get_by_role("tab", name="2 On-Chain Equihash(200,9) SPV Proof").click()
+            tour.get_by_role("button", name="Verify Step 2 in EVM").click()
+            page1.locator('[data-tour-result="2"]').wait_for(state="visible", timeout=25_000)
+            assert "Passed" in page1.locator('[data-tour-result="2"]').inner_text()
+            tour.get_by_role("tab", name="3 Semaphore ZK Private Claim").click()
+            tour.get_by_role("button", name="Verify Step 3 on-chain").click()
+            page1.locator('[data-tour-result="3"]').wait_for(state="visible", timeout=25_000)
+            assert "fresh unlinked address" in page1.locator('[data-tour-result="3"]').inner_text()
 
             open_zec_pay_step(page1)
             page1.wait_for_selector('[data-noir-state="missing"]', timeout=10_000)
@@ -160,13 +176,10 @@ def main():
             assert page1.get_by_role("button", name="No wallet? Payung pays").is_visible()
             assert page1.locator('a[href*="chromewebstore.google.com/detail/noir-wallet"]').first.is_visible()
 
-            # Live ZecProofDesk SPV board on /app starts collapsed for first-time users (no raw protocol jargon visible)
+            # Elevated Primary Trustless SPV Verifier on /app
             spv_board = page1.locator("#spv-board")
             spv_board.wait_for(state="visible", timeout=20_000)
-            assert not page1.locator("#spv-board .spv-details").get_attribute("open")
-            collapsed_text = spv_board.inner_text()
-            for jargon in ("Equihash", "BLAKE2F", "Sapling", "Orchard"):
-                assert jargon not in collapsed_text, f"Protocol jargon '{jargon}' leaked into collapsed SPV summary"
+            page1.wait_for_function("() => document.querySelector('#spv-board')?.innerText.includes('4,784,089')", timeout=25_000)
             # Verify batch board explanation if an earlier batch awaits settlement
             page1.locator("#batch h3").wait_for(state="visible", timeout=20_000)
             history_text = page1.locator(".history-col").inner_text()
@@ -174,17 +187,17 @@ def main():
                 assert not page1.locator("#history-note").is_hidden()
                 assert "settles independently" in page1.locator("#history-note").inner_text()
 
-            page1.locator("#spv-board summary").click()
-            page1.wait_for_function("() => document.querySelector('#spv-board')?.innerText.includes('4,784,089')", timeout=25_000)
             page1.get_by_role("button", name="Verify live SPV proof").click()
             page1.locator("#spv-board .spv-result").wait_for(state="visible", timeout=30_000)
             spv_text = page1.locator("#spv-board .spv-result").inner_text()
-            assert "1487 B header" in spv_text and "Shielded (0 transparent inputs)" in spv_text, f"Unexpected SPV result: {spv_text}"
+            assert "1487-byte header" in spv_text and "Sapling / Orchard shielded pool" in spv_text, f"Unexpected SPV result: {spv_text}"
+            page1.locator('#spv-board [role="tab"]', has_text="fromShieldedPool(NO_INPUTS)").click()
+            assert "0xA04B...3BA" in page1.locator("#spv-board .spv-breakdown-body").inner_text()
             if SHOT_DIR:
                 page1.screenshot(path=str(SHOT_DIR / "desktop-app-fallback-spv.png"), full_page=True)
             check_page_health(page1, "app-fallback-1440", c_err1, p_err1)
             ctx1.close()
-            print("PASS  E2E 1: NoirWallet fallback mode (ZIP-321 URI + QR + install + Payung pays) + /app live SPV")
+            print("PASS  E2E 1: Judge Tour + NoirWallet fallback mode + /app Primary SPV Verifier")
 
             # --- TEST 2: Injected NoirWallet v2.3.0 live connect + shielded payment ---
             ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -246,11 +259,15 @@ def main():
             # Test interactive header inspector pill
             page4.get_by_role("button", name="Chain tip 4784089").click()
             page4.wait_for_function("() => document.querySelector('#spv-height')?.value === '4784089'", timeout=15_000)
-            # Test live on-chain ZecProofDesk.checkPayment()
+            # Test live on-chain ZecProofDesk.checkPayment() + Equihash/fromShieldedPool breakdown tabs
             page4.get_by_role("button", name="Verify Equihash + shielded payment live").click()
             page4.locator('[data-spv-verified="true"]').wait_for(state="visible", timeout=30_000)
             verified_text = page4.locator('[data-spv-verified="true"]').inner_text()
             assert "Passed (1487-byte header)" in verified_text and "Sapling / Orchard shielded pool" in verified_text, verified_text
+            page4.locator('#spv-explorer [role="tab"]', has_text="fromShieldedPool(NO_INPUTS)").click()
+            assert "0xA04B...3BA" in page4.locator("#spv-explorer .spv-breakdown-body").inner_text()
+            page4.locator('#spv-explorer [role="tab"]', has_text="Header Sync & Relayer API").click()
+            assert "/api/spv-sync" in page4.locator("#spv-explorer .spv-breakdown-body").inner_text()
             if SHOT_DIR:
                 page4.screenshot(path=str(SHOT_DIR / "desktop-proof-spv.png"), full_page=True)
             check_page_health(page4, "proof-1440", c_err4, p_err4)
@@ -270,9 +287,10 @@ def main():
                     page.goto(f"{BASE}{route}", wait_until="networkidle")
                     page.wait_for_timeout(1100 if route == "/" else 600)
                     if route == "/":
-                        # Verify no concatenated EN/ID text in DOM (e.g. "Open the appBuka aplikasi")
-                        en_expected = ["Open the app", "Try a round", "Open the app", "Open the app"]
-                        id_expected = ["Buka aplikasi", "Coba satu putaran", "Buka aplikasi", "Buka aplikasi"]
+                        # Verify 10-Second Judge Guide is present and no concatenated EN/ID text in DOM (e.g. "Open the appBuka aplikasi")
+                        assert "10-Second Judge Guide" in page.locator("#judge-guide").inner_text()
+                        en_expected = ["Open the app", "Try Zero-Wallet Tour", "Try Zero-Wallet Tour", "Try a round", "Open the app", "Open the app"]
+                        id_expected = ["Buka aplikasi", "Coba Tur Tanpa Dompet", "Coba Tur Tanpa Dompet", "Coba satu putaran", "Buka aplikasi", "Buka aplikasi"]
                         app_texts = page.eval_on_selector_all('a[href="/app"]', "els => els.map(e => e.textContent.trim())")
                         assert app_texts == en_expected, f"Bad EN app button texts: {app_texts}"
                         page.locator("button[data-lang]").click()
@@ -287,6 +305,10 @@ def main():
                         page.wait_for_timeout(400)
                     if SHOT_DIR:
                         page.screenshot(path=str(SHOT_DIR / f"{tag}-{name}.png"), full_page=(route != "/"))
+                        if route == "/":
+                            page.locator("#judge-guide").scroll_into_view_if_needed()
+                            page.wait_for_timeout(200)
+                            page.screenshot(path=str(SHOT_DIR / f"{tag}-judge-guide.png"))
                     check_page_health(page, f"{tag}-{name}", c_err, p_err)
                 ctx.close()
             print("PASS  E2E 5: Multi-viewport visual & overflow audit (1440x900, 390x844, 375x812 across /, /app, /proof, /docs)")

@@ -1,8 +1,46 @@
 // Membaca satu transaksi Zcash Testnet langsung dari node publik, tanpa server Payung.
-const NODE = "https://zcash-testnet.chainsafe.dev/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTransaction";
+const LIGHT = "https://zcash-testnet.chainsafe.dev/cash.z.wallet.sdk.rpc.CompactTxStreamer/";
+const NODE = `${LIGHT}GetTransaction`;
 
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+
+/** Read the block height (field 1 varint) from a lightwalletd BlockID protobuf message. */
+export function readBlockHeight(message: Uint8Array): number {
+  let i = 0;
+  const varint = () => {
+    let n = 0;
+    for (let scale = 1; ; scale *= 128) {
+      const b = message[i++];
+      if (b === undefined) throw new Error("protobuf");
+      n += (b & 127) * scale;
+      if (b < 128) return n;
+    }
+  };
+  while (i < message.length) {
+    const tag = varint();
+    const wire = tag & 7;
+    if (tag === 8) return varint();
+    if (wire === 0) varint();
+    else if (wire === 2) {
+      const size = varint();
+      i += size;
+    } else throw new Error("protobuf");
+  }
+  throw new Error("Zcash tip height missing");
+}
+
+/** Read the current Zcash Testnet tip height directly from public lightwalletd (no server). */
+export async function getZcashTipHeight(): Promise<number> {
+  const response = await fetch(`${LIGHT}GetLatestBlock`, {
+    method: "POST",
+    headers: { "content-type": "application/grpc-web+proto", "x-grpc-web": "1" },
+    body: Uint8Array.from([0, 0, 0, 0, 0]),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) throw new Error(`Zcash Testnet ${response.status}`);
+  return readBlockHeight(firstMessage(new Uint8Array(await response.arrayBuffer())));
+}
 
 /** Isi pesan pertama dari jawaban gRPC-web. */
 export function firstMessage(body: Uint8Array): Uint8Array {
