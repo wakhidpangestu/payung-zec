@@ -718,7 +718,7 @@ export function startApp() {
             ...(!zecTx && !zcash && to_ && relayOn ? [p(free
               ? say("If Payung pays, it sends real test ZEC from its own public address. The rest works the same. Your own shielded ZEC is what hides the buyer.", "Kalau Payung yang bayar, dia kirim ZEC mainan sungguhan dari alamat publiknya sendiri. Sisanya sama persis. Yang bikin pembelinya nggak kelihatan itu ZEC privat punya lu sendiri.")
               : say("No wallet? Choose one ticket and Payung can pay for it.", "Nggak punya dompet? Pilih satu tiket, nanti bisa dibayarin Payung."), "note")] : []),
-            p(say("ZecDesk derives this P2SH address on-chain from your ticket commitments (orderSalt), so anyone can verify payment-to-ticket binding without BNB. The trustless ZecProofDesk SPV verifier below uses a separate Zcash key so one payment can never mint on both desks.", "ZecDesk menurunkan alamat P2SH ini di kontrak dari komitmen tiket lu (orderSalt), jadi siapa pun bisa mencocokkan pembayaran dan tiket tanpa BNB. Pemeriksa SPV ZecProofDesk di bawah memakai kunci Zcash terpisah supaya satu pembayaran tidak bisa mencetak tiket di dua meja."), "note"),
+            p(say("Each order gets its own Zcash address derived on-chain from your ticket codes, so anyone can match the payment to your tickets without BNB. The optional technical proof section below uses a separate Zcash key so one payment can never mint twice.", "Tiap pesanan dapat alamat Zcash sendiri yang diturunkan kontrak dari kode tiket lu, jadi siapa pun bisa mencocokkan pembayaran dengan tiket tanpa BNB. Bagian bukti teknis di bawah memakai kunci Zcash terpisah supaya satu pembayaran tidak bisa mencetak tiket dua kali."), "note"),
           ]),
         ...(zecTx ? [] : [el("details", { open: Boolean(problem) || helpOpen, ontoggle: (e: Event) => (helpOpen = (e.target as HTMLDetailsElement).open) }, el("summary", {}, say("How to get test ZEC", "Cara dapat ZEC mainan")),
           el("ol", { className: "how-to" },
@@ -893,7 +893,7 @@ export function startApp() {
   const PHASE: Record<Batch["phase"], [string, string]> = {
     sale: ["Selling now", "Lagi dijual"],
     term: ["Seven days running", "Tujuh hari berjalan"],
-    ready: ["Waiting for an end price", "Nunggu harga akhir"],
+    ready: ["Awaiting oracle settlement", "Nunggu penyelesaian harga"],
     settled: ["Finished", "Selesai"],
     refunded: ["Refunded", "Uang dikembalikan"],
     expired: ["Closed", "Ditutup"],
@@ -905,23 +905,64 @@ export function startApp() {
       $("batch").replaceChildren(p(box.classList.contains("off")
         ? say("The testnet could not be reached from here. Practice still works.", "Testnet nggak bisa dihubungi dari sini. Mode Latihan tetap jalan.")
         : say("Reading the contract", "Baca kontraknya")));
+      $("history-note").hidden = true;
       return;
     }
     const dots = el("div", { className: "dots", role: "img", ariaLabel: say(`${now?.tickets ?? 0} of ${now?.max ?? 32} tickets sold`, `${now?.tickets ?? 0} dari ${now?.max ?? 32} tiket terjual`) },
       ...Array.from({ length: now?.max ?? 32 }, (_, i) => el("i", { className: i < (now?.claimed ?? 0) ? "used" : i < (now?.tickets ?? 0) ? "sold" : "" })));
+    const batchEyebrow = !now ? ""
+      : now.phase === "sale" ? say("Open sale batch", "Rombongan sedang dijual")
+      : now.phase === "term" ? say("Latest on-chain batch · Active cover", "Rombongan terbaru · Masa perlindungan aktif")
+      : now.phase === "ready" ? say("Latest on-chain batch · Needs settlement", "Rombongan terbaru · Belum selesai")
+      : say("Latest on-chain batch", "Rombongan terbaru di kontrak");
+    const batchNote = !now
+      ? say("Your purchase opens the first one.", "Pembelian lu yang membuka rombongan pertama.")
+      : now.phase === "sale"
+        ? say(`${now.tickets} ${now.tickets === 1 ? "ticket" : "tickets"}, all identical. Nobody can tell which are yours.`, `${now.tickets} tiket, semuanya kembar. Nggak ada yang tahu mana punya lu.`)
+        : say(
+            `Sale closed for Batch ${now.id} (${now.tickets} ${now.tickets === 1 ? "ticket" : "tickets"}). Your next purchase opens Batch ${now.id + 1}.`,
+            `Penjualan Rombongan ${now.id} ditutup (${now.tickets} tiket). Pembelian berikutnya membuka Rombongan ${now.id + 1}.`,
+          );
     $("batch").replaceChildren(
+      ...(batchEyebrow ? [el("span", { className: "label batch-eyebrow" }, batchEyebrow)] : []),
       el("div", { className: "row between" }, el("h3", {}, now ? say(`Batch ${now.id}`, `Rombongan ${now.id}`) : say("No batch yet", "Belum ada rombongan")),
         el("span", { className: "label", id: "batch-phase" })),
       dots,
-      p(now ? say(`${now.tickets} ${now.tickets === 1 ? "ticket" : "tickets"}, all identical. Nobody can tell which are yours.`, `${now.tickets} tiket, semuanya kembar. Nggak ada yang tahu mana punya lu.`) : say("Your purchase opens the first one.", "Pembelian lu yang membuka rombongan pertama."), "note"),
+      p(batchNote, "note"),
       el("dl", { className: "facts small" },
+        ...(now?.phase === "settled" ? [row(say("Payout per ticket", "Cair per tiket"), usd(now.payout, 2), now.payout ? "good" : "")] : []),
         row(say("Locked for payouts", "Dikunci buat ganti rugi"), usd(state.locked, 0)),
         row(say("Held by the contract", "Dipegang kontrak"), usd(state.held, 0)),
         row(say("Latest block", "Blok terakhir"), num(state.block))));
-    $("history").replaceChildren(...state.batches.slice(1).map((b) =>
-      el("li", {}, el("b", {}, String(b.id)), el("span", {}, say(...PHASE[b.phase])),
+
+    const earlier = state.batches.slice(1);
+    const pendingEarlier = earlier.filter((b) => b.phase === "ready" || b.phase === "term" || b.phase === "sale");
+    const settledEarlier = earlier.filter((b) => b.phase !== "ready" && b.phase !== "term" && b.phase !== "sale");
+    // List settled/closed batches cleanly first, or show pending batches clearly with context why an earlier batch awaits oracle settlement.
+    const orderedEarlier = [...settledEarlier, ...pendingEarlier];
+    const historyNote = $("history-note");
+    if (pendingEarlier.length) {
+      const idsText = pendingEarlier.map((b) => `#${b.id}`).join(", ");
+      historyNote.hidden = false;
+      historyNote.textContent = say(
+        `Batches open in sequence once each sale window ends, and each settles independently. Batch ${idsText} still awaits its oracle end price (or permissionless refund after the grace period)${now && (now.phase === "settled" || now.phase === "refunded" || now.phase === "expired") ? ` even though Batch #${now.id} finished first` : ""}.`,
+        `Rombongan baru dibuka berurutan saat penjualan berakhir, dan tiap rombongan diselesaikan terpisah. Rombongan ${idsText} masih menunggu harga akhir oracle (atau pengembalian dana setelah masa tenggang)${now && (now.phase === "settled" || now.phase === "refunded" || now.phase === "expired") ? ` meskipun Rombongan #${now.id} sudah selesai lebih dulu` : ""}.`,
+      );
+    } else {
+      historyNote.hidden = true;
+      historyNote.textContent = "";
+    }
+    $("history").replaceChildren(...orderedEarlier.map((b) => {
+      const pending = b.phase === "ready" || b.phase === "term" || b.phase === "sale";
+      const rightText = b.phase === "settled" || b.phase === "expired" || b.phase === "refunded"
+        ? usd(b.payout, 2)
+        : say("Pending", "Menunggu");
+      return el("li", { className: pending ? "pending" : "" },
+        el("b", {}, say(`Batch ${b.id}`, `Rombongan ${b.id}`)),
+        el("span", {}, say(...PHASE[b.phase])),
         el("span", {}, say(`${b.tickets} ${b.tickets === 1 ? "ticket" : "tickets"}`, `${b.tickets} tiket`)),
-        el("strong", { className: b.payout ? "good" : "" }, b.phase === "settled" || b.phase === "expired" || b.phase === "refunded" ? usd(b.payout, 2) : "–"))));
+        el("strong", { className: pending ? "pending-tag" : b.payout ? "good" : "" }, rightText));
+    }));
     tick();
   }
   function drawSaved() {
@@ -970,6 +1011,7 @@ export function startApp() {
 
   let spvSummary: SpvSummary | "loading" | "down" | null = null;
   let spvProof: SpvLiveVerification | "busy" | "down" | null = null;
+  let spvOpen = false;
   async function loadSpv() {
     if (!proofDeployment || !open || !live) return;
     if (spvSummary && spvSummary !== "down") return;
@@ -993,37 +1035,44 @@ export function startApp() {
     const verified = spvProof && typeof spvProof === "object" ? spvProof : null;
     const checkBtn = el("button", { type: "button", className: "pill white", disabled: spvProof === "busy", onclick: () => void runSpvCheck() },
       spvProof === "busy" ? say("Verifying on BSC Testnet…", "Memeriksa di BSC Testnet…") : say("Verify live SPV proof", "Verifikasi bukti SPV langsung"));
-    const headerCard = el("div", { className: "glass spv-card" },
-      el("div", { className: "row between" },
-        el("div", {},
-          el("span", { className: "label" }, say("Trustless Zcash Light Client", "Light Client Zcash Tanpa Server")),
-          el("h3", {}, "ZecProofDesk + ZcashHeaderChain")),
-        el("span", { className: `badge ${s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""}` },
-          s ? say(`${s.verifiedHeaders} Equihash headers`, `${s.verifiedHeaders} header Equihash`) : spvSummary === "down" ? say("RPC offline", "RPC offline") : say("Reading RPC…", "Membaca RPC…"))),
-      p(say(
-        "The live checkout above uses ZecDesk (3 Zcash blocks, instant UX via relay). For zero server trust, Payung also deploys ZcashHeaderChain + ZecProofDesk on BSC Testnet: Solidity verifies Equihash(200,9) headers via EIP-152 BLAKE2F and proves Sapling/Orchard shielded payments on-chain.",
-        "Jalur bayar di atas memakai ZecDesk (3 blok Zcash, cepat lewat relayer). Tanpa percaya server, Payung juga memasang ZcashHeaderChain + ZecProofDesk di BSC Testnet: Solidity memeriksa header Equihash(200,9) lewat EIP-152 BLAKE2F dan membuktikan pembayaran privat Sapling/Orchard langsung di kontrak."
-      ), "note"),
-      el("dl", { className: "facts small" },
-        row(say("ZcashHeaderChain tip", "Ujung ZcashHeaderChain"), s ? num(s.tipHeight) : "…"),
-        row(say("Checkpoint height", "Tinggi titik awal"), s ? num(s.checkpointHeight) : "…"),
-        row(say("Verified shielded block", "Blok privat terverifikasi"), s ? `${num(s.paymentBlock.height)} (${s.paymentBlock.confirmations}/${s.requiredConfirmations} ${say("confs", "konf")})` : "…", s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""),
-        row(say("SPV desk contract", "Kontrak meja SPV"), el("a", { className: "tx", href: proofSourceLink("ZecProofDesk")!, target: "_blank", rel: "noopener noreferrer" }, short(proofDeployment.contracts.ZecProofDesk.address)))),
-      el("div", { className: "actions" },
-        checkBtn,
-        el("a", { className: "pill glass", href: "/proof" }, say("Open full SPV inspector", "Buka pemeriksa SPV lengkap"))),
-      ...(spvProof === "down" ? [p(say("BSC Testnet RPC did not answer. Try again.", "RPC BSC Testnet nggak menjawab. Coba lagi."), "bad")] : []),
-      ...(verified ? [el("div", { className: "spv-result", role: "status" },
-        el("b", { className: "good" }, say("Verified live via BSC Testnet EVM eth_call (no wallet, no server)", "Terverifikasi langsung lewat eth_call EVM BSC Testnet (tanpa dompet, tanpa server)")),
+    const summaryBadge = el("span", { className: `badge ${s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""}` },
+      s ? say(`${s.verifiedHeaders} headers verified`, `${s.verifiedHeaders} header terverifikasi`) : spvSummary === "down" ? say("RPC offline", "RPC offline") : say("Reading RPC…", "Membaca RPC…"));
+    const details = el("details", {
+      className: "glass spv-details",
+      open: spvOpen,
+      ontoggle: (e: Event) => (spvOpen = (e.target as HTMLDetailsElement).open),
+    },
+      el("summary", { className: "spv-summary" },
+        el("div", { className: "spv-summary-text" },
+          el("span", { className: "label" }, say("Technical proof (optional)", "Bukti teknis (opsional)")),
+          el("strong", {}, say("Verify Zcash payments directly on-chain (no server)", "Verifikasi pembayaran Zcash langsung di kontrak (tanpa server)")),
+          el("span", { className: "note" }, say("For developers and judges: inspect the live Zcash SPV light client deployed on BSC Testnet.", "Untuk pengembang dan juri: periksa light client SPV Zcash aktif di BSC Testnet."))),
+        summaryBadge),
+      el("div", { className: "spv-card-inner" },
+        p(say(
+          "The live checkout above uses ZecDesk (3 Zcash blocks, instant UX via relay). For zero server trust, Payung also deploys ZcashHeaderChain + ZecProofDesk on BSC Testnet: Solidity verifies Equihash(200,9) headers via EIP-152 BLAKE2F and proves Sapling/Orchard shielded payments on-chain.",
+          "Jalur bayar di atas memakai ZecDesk (3 blok Zcash, cepat lewat relayer). Tanpa percaya server, Payung juga memasang ZcashHeaderChain + ZecProofDesk di BSC Testnet: Solidity memeriksa header Equihash(200,9) lewat EIP-152 BLAKE2F dan membuktikan pembayaran privat Sapling/Orchard langsung di kontrak."
+        ), "note"),
         el("dl", { className: "facts small" },
-          row(say("Equihash(200,9) PoW", "PoW Equihash(200,9)"), verified.equihashValid ? say(`Valid (${verified.headerBytes} B header)`, `Sah (header ${verified.headerBytes} B)`) : say("Invalid", "Tidak sah"), verified.equihashValid ? "good" : "bad"),
-          row(say("Shielded pool check", "Cek kolam privat"), verified.shielded ? say("Shielded (0 transparent inputs)", "Privat (0 masukan publik)") : say("Transparent", "Transparan"), verified.shielded ? "good" : ""),
-          row(say("Verified payment", "Pembayaran terbukti"), `${verified.zec} TAZ -> ${short(verified.depositAddress)}`),
-          row(say("Merkle inclusion", "Bukti Merkle"), say(`Block ${num(verified.blockHeight)} · depth ${verified.merkleDepth} · ${verified.blockConfirmations} confs`, `Blok ${num(verified.blockHeight)} · kedalaman ${verified.merkleDepth} · ${verified.blockConfirmations} konf`))),
-        el("div", { className: "go" },
-          tx(verified.buyTx, say("SPV ticket tx", "Tx tiket SPV")),
-          el("a", { className: "tx", href: zcashTx(verified.zcashTx), target: "_blank", rel: "noopener noreferrer" }, say("Shielded Zcash tx", "Tx privat Zcash"))))] : []));
-    host.replaceChildren(headerCard);
+          row(say("ZcashHeaderChain tip", "Ujung ZcashHeaderChain"), s ? num(s.tipHeight) : "…"),
+          row(say("Checkpoint height", "Tinggi titik awal"), s ? num(s.checkpointHeight) : "…"),
+          row(say("Verified shielded block", "Blok privat terverifikasi"), s ? `${num(s.paymentBlock.height)} (${s.paymentBlock.confirmations}/${s.requiredConfirmations} ${say("confs", "konf")})` : "…", s && s.paymentBlock.confirmations >= s.requiredConfirmations ? "good" : ""),
+          row(say("SPV desk contract", "Kontrak meja SPV"), el("a", { className: "tx", href: proofSourceLink("ZecProofDesk")!, target: "_blank", rel: "noopener noreferrer" }, short(proofDeployment.contracts.ZecProofDesk.address)))),
+        el("div", { className: "actions" },
+          checkBtn,
+          el("a", { className: "pill glass", href: "/proof" }, say("Open full SPV inspector", "Buka pemeriksa SPV lengkap"))),
+        ...(spvProof === "down" ? [p(say("BSC Testnet RPC did not answer. Try again.", "RPC BSC Testnet nggak menjawab. Coba lagi."), "bad")] : []),
+        ...(verified ? [el("div", { className: "spv-result", role: "status" },
+          el("b", { className: "good" }, say("Verified live via BSC Testnet EVM eth_call (no wallet, no server)", "Terverifikasi langsung lewat eth_call EVM BSC Testnet (tanpa dompet, tanpa server)")),
+          el("dl", { className: "facts small" },
+            row(say("Equihash(200,9) PoW", "PoW Equihash(200,9)"), verified.equihashValid ? say(`Valid (${verified.headerBytes} B header)`, `Sah (header ${verified.headerBytes} B)`) : say("Invalid", "Tidak sah"), verified.equihashValid ? "good" : "bad"),
+            row(say("Shielded pool check", "Cek kolam privat"), verified.shielded ? say("Shielded (0 transparent inputs)", "Privat (0 masukan publik)") : say("Transparent", "Transparan"), verified.shielded ? "good" : ""),
+            row(say("Verified payment", "Pembayaran terbukti"), `${verified.zec} TAZ -> ${short(verified.depositAddress)}`),
+            row(say("Merkle inclusion", "Bukti Merkle"), say(`Block ${num(verified.blockHeight)} · depth ${verified.merkleDepth} · ${verified.blockConfirmations} confs`, `Blok ${num(verified.blockHeight)} · kedalaman ${verified.merkleDepth} · ${verified.blockConfirmations} konf`))),
+          el("div", { className: "go" },
+            tx(verified.buyTx, say("SPV ticket tx", "Tx tiket SPV")),
+            el("a", { className: "tx", href: zcashTx(verified.zcashTx), target: "_blank", rel: "noopener noreferrer" }, say("Shielded Zcash tx", "Tx privat Zcash"))))] : [])));
+    host.replaceChildren(details);
   }
 
   async function choose(next: boolean) {

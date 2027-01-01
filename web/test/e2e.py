@@ -160,9 +160,21 @@ def main():
             assert page1.get_by_role("button", name="No wallet? Payung pays").is_visible()
             assert page1.locator('a[href*="chromewebstore.google.com/detail/noir-wallet"]').first.is_visible()
 
-            # Live ZecProofDesk SPV board on /app
+            # Live ZecProofDesk SPV board on /app starts collapsed for first-time users (no raw protocol jargon visible)
             spv_board = page1.locator("#spv-board")
             spv_board.wait_for(state="visible", timeout=20_000)
+            assert not page1.locator("#spv-board .spv-details").get_attribute("open")
+            collapsed_text = spv_board.inner_text()
+            for jargon in ("Equihash", "BLAKE2F", "Sapling", "Orchard"):
+                assert jargon not in collapsed_text, f"Protocol jargon '{jargon}' leaked into collapsed SPV summary"
+            # Verify batch board explanation if an earlier batch awaits settlement
+            page1.locator("#batch h3").wait_for(state="visible", timeout=20_000)
+            history_text = page1.locator(".history-col").inner_text()
+            if "Awaiting oracle settlement" in history_text:
+                assert not page1.locator("#history-note").is_hidden()
+                assert "settles independently" in page1.locator("#history-note").inner_text()
+
+            page1.locator("#spv-board summary").click()
             page1.wait_for_function("() => document.querySelector('#spv-board')?.innerText.includes('4,784,089')", timeout=25_000)
             page1.get_by_role("button", name="Verify live SPV proof").click()
             page1.locator("#spv-board .spv-result").wait_for(state="visible", timeout=30_000)
@@ -256,7 +268,17 @@ def main():
 
                 for route, name in [("/", "home"), ("/app", "app"), ("/proof", "proof"), ("/docs", "docs")]:
                     page.goto(f"{BASE}{route}", wait_until="networkidle")
-                    page.wait_for_timeout(600)
+                    page.wait_for_timeout(1100 if route == "/" else 600)
+                    if route == "/":
+                        # Verify no concatenated EN/ID text in DOM (e.g. "Open the appBuka aplikasi")
+                        en_expected = ["Open the app", "Try a round", "Open the app", "Open the app"]
+                        id_expected = ["Buka aplikasi", "Coba satu putaran", "Buka aplikasi", "Buka aplikasi"]
+                        app_texts = page.eval_on_selector_all('a[href="/app"]', "els => els.map(e => e.textContent.trim())")
+                        assert app_texts == en_expected, f"Bad EN app button texts: {app_texts}"
+                        page.locator("button[data-lang]").click()
+                        id_texts = page.eval_on_selector_all('a[href="/app"]', "els => els.map(e => e.textContent.trim())")
+                        assert id_texts == id_expected, f"Bad ID app button texts: {id_texts}"
+                        page.locator("button[data-lang]").click()
                     if route == "/app":
                         page.get_by_role("button", name="Make my tickets").click()
                         page.get_by_role("button", name="Skip, it’s test money").click()
